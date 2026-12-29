@@ -30,6 +30,21 @@ Differentiate validation, DB catalog unavailable, OpenAI key/provider error, no-
 
 During an outage `/v1/recognize` keeps working in a degraded mode: Orsay and Orangerie use the reviewed records bundled with the app, every other museum gets an AI result with `catalog_match_status=not_attempted`, and attempts are not recorded. Look for `recognition.database_unavailable` in the logs.
 
+### OpenAI models
+
+Recognition and visual verification use `gpt-6.2-sol` with reasoning effort `low` (it rejects `none`). It replaced `gpt-4o`, which OpenAI shuts down on 2027-01-14. Benchmark on 2026-12-29, reference images distorted to imitate visitor photos, one run each:
+
+| Model / effort | Open identification | Catalog matches | Wrong catalog matches | False accepts, same artist | Median open / catalog |
+|---|---|---|---|---|---|
+| gpt-4o | 45/63 | 26/40 | 0 | 0/31 | 2.5 / 4.5 s |
+| gpt-6-luna / low | 39/63 | 21/40 | 0 | 1/31 | 4.0 / 5.7 s |
+| gpt-6.1-terra / low | 48/63 | 25/40 | 0 | 0/31 | 5.7 / 7.6 s |
+| gpt-6.2-sol / low | 50/63 | 26/40 | 0 | 0/31 | 5.2 / 6.6 s |
+
+To go back before the shutdown date, set `OPENAI_RECOGNITION_MODEL` and `OPENAI_VISUAL_VERIFY_MODEL` to `gpt-4o`.
+
+The value estimate (`OPENAI_INDICATIVE_VALUE_MODEL`) still uses `gpt-4o`. All newer models tried return mostly `LOW` confidence for the current prompt, and the frontend hides `LOW` estimates. After the shutdown the endpoint falls back to the heuristic, or returns no estimate, so the prompt needs a replacement before then.
+
 ## Wrong artwork
 
 Immediately verify museum isolation and source identity. Disable membership if user harm is material. Compare top candidates, Stage 1 observations and Stage 2 decision; do not “fix” by lowering thresholds globally or inserting title aliases without benchmark regression.

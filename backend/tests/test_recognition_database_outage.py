@@ -4,6 +4,7 @@ The database host stopped resolving and every scan returned HTTP 500 before
 the AI provider was ever called. These tests use a real refused PostgreSQL
 connection, so the genuine driver error path is exercised.
 """
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -173,15 +174,30 @@ class DatabaseOutageTests(unittest.TestCase):
 
 
 class ProviderRequestOptionsTests(unittest.TestCase):
+    @unittest.skipIf(
+        any(name in os.environ for name in ("OPENAI_RECOGNITION_MODEL", "OPENAI_VISUAL_VERIFY_MODEL", "OPENAI_INDICATIVE_VALUE_MODEL")),
+        "model overridden by the environment",
+    )
+    def test_value_estimate_model_does_not_follow_recognition(self):
+        self.assertEqual((main.RECOGNITION_MODEL, main.VISUAL_VERIFY_MODEL), ("gpt-6.2-sol", "gpt-6.2-sol"))
+        self.assertEqual(main.INDICATIVE_VALUE_MODEL, "gpt-4o")
+
     def test_current_model_request_is_unchanged(self):
         options = {"model": "gpt-4o", "max_tokens": 50}
         self.assertEqual(main._provider_request_options(options), options)
 
     def test_newer_models_use_the_replacement_token_limit(self):
-        translated = main._provider_request_options({"model": "gpt-6-luna", "max_tokens": 50})
+        with patch.object(main, "OPENAI_RECOGNITION_REASONING_EFFORT", "none"):
+            translated = main._provider_request_options({"model": "gpt-6-luna", "max_tokens": 50})
         self.assertNotIn("max_tokens", translated)
         self.assertEqual(translated["max_completion_tokens"], 50)
         self.assertEqual(translated["reasoning_effort"], "none")
+
+    def test_reasoning_gets_its_own_token_budget(self):
+        with patch.object(main, "OPENAI_RECOGNITION_REASONING_EFFORT", "low"):
+            translated = main._provider_request_options({"model": "gpt-6.2-sol", "max_tokens": 50})
+        self.assertEqual(translated["reasoning_effort"], "low")
+        self.assertEqual(translated["max_completion_tokens"], 4050)
 
 
 if __name__ == "__main__":

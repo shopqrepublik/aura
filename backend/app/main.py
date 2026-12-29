@@ -178,8 +178,11 @@ GENERIC_VISUAL_RETRIEVAL_ENABLED = os.environ.get("GENERIC_VISUAL_RETRIEVAL_ENAB
 MAX_RECOGNITION_IMAGE_BASE64_CHARS = int(os.environ.get("MAX_RECOGNITION_IMAGE_BASE64_CHARS", "8000000"))
 OPENAI_RECOGNITION_RETRIES = int(os.environ.get("OPENAI_RECOGNITION_RETRIES", "2"))
 OPENAI_RECOGNITION_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_RECOGNITION_TIMEOUT_SECONDS", "35"))
-RECOGNITION_MODEL = os.environ.get("OPENAI_RECOGNITION_MODEL", "gpt-4o")
-INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", RECOGNITION_MODEL)
+RECOGNITION_MODEL = os.environ.get("OPENAI_RECOGNITION_MODEL", "gpt-6.2-sol")
+# Deliberately not tied to RECOGNITION_MODEL: newer models answer this prompt
+# with LOW confidence, which the frontend hides. Needs its own replacement
+# before gpt-4o is shut down on 2027-01-14.
+INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", "gpt-4o")
 # Stage 2 (visual_verify_single_candidate) TRIED gpt-4o-mini to cut slow-path
 # latency — rolled back. On the 101-catalog test it dropped 76/101 -> 71/101
 # (2 confirmed false negatives on exact-title-match candidates gpt-4o accepted
@@ -187,10 +190,13 @@ INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", RECOGNI
 # in-catalog matches (Cezanne onions, Vetheuil) to wrong rejections, 12/13 ->
 # 11/13. Confident-wrong stayed at 0 in both cases — this is a real-accuracy
 # regression, not a safety one — but "don't regress accuracy" was the explicit
-# bar, so Stage 2 stays on gpt-4o. See README for the full before/after numbers.
-VISUAL_VERIFY_MODEL = os.environ.get("OPENAI_VISUAL_VERIFY_MODEL", "gpt-4o")
+# bar, so Stage 2 stayed on gpt-4o. See README for the full before/after numbers.
+# gpt-4o itself is shut down by OpenAI on 2027-01-14. gpt-6.2-sol matched it on
+# catalog photos and made fewer confident mistakes: docs/operations/TROUBLESHOOTING.md.
+VISUAL_VERIFY_MODEL = os.environ.get("OPENAI_VISUAL_VERIFY_MODEL", "gpt-6.2-sol")
 # Only sent to models newer than the GPT-4 family (see _provider_request_options).
-OPENAI_RECOGNITION_REASONING_EFFORT = os.environ.get("OPENAI_RECOGNITION_REASONING_EFFORT", "none")
+# gpt-6.2-sol rejects "none".
+OPENAI_RECOGNITION_REASONING_EFFORT = os.environ.get("OPENAI_RECOGNITION_REASONING_EFFORT", "low")
 INDICATIVE_VALUE_CACHE: dict[str, dict] = {}
 
 
@@ -386,6 +392,9 @@ def _provider_request_options(options: dict) -> dict:
     if "max_tokens" in translated:
         translated["max_completion_tokens"] = translated.pop("max_tokens")
     translated.setdefault("reasoning_effort", OPENAI_RECOGNITION_REASONING_EFFORT)
+    # Hidden reasoning counts toward the limit, so it needs room of its own.
+    if translated["reasoning_effort"] != "none" and "max_completion_tokens" in translated:
+        translated["max_completion_tokens"] += 4000
     return translated
 
 
