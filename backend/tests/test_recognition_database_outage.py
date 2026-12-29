@@ -180,7 +180,7 @@ class ProviderRequestOptionsTests(unittest.TestCase):
     )
     def test_value_estimate_model_does_not_follow_recognition(self):
         self.assertEqual((main.RECOGNITION_MODEL, main.VISUAL_VERIFY_MODEL), ("gpt-6.2-sol", "gpt-6.2-sol"))
-        self.assertEqual(main.INDICATIVE_VALUE_MODEL, "gpt-4o")
+        self.assertEqual(main.INDICATIVE_VALUE_MODEL, "gpt-6.1-terra")
 
     def test_current_model_request_is_unchanged(self):
         options = {"model": "gpt-4o", "max_tokens": 50}

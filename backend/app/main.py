@@ -179,10 +179,9 @@ MAX_RECOGNITION_IMAGE_BASE64_CHARS = int(os.environ.get("MAX_RECOGNITION_IMAGE_B
 OPENAI_RECOGNITION_RETRIES = int(os.environ.get("OPENAI_RECOGNITION_RETRIES", "2"))
 OPENAI_RECOGNITION_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_RECOGNITION_TIMEOUT_SECONDS", "35"))
 RECOGNITION_MODEL = os.environ.get("OPENAI_RECOGNITION_MODEL", "gpt-6.2-sol")
-# Deliberately not tied to RECOGNITION_MODEL: newer models answer this prompt
-# with LOW confidence, which the frontend hides. Needs its own replacement
-# before gpt-4o is shut down on 2027-01-14.
-INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", "gpt-4o")
+# Not tied to RECOGNITION_MODEL: the value estimate was calibrated separately
+# to stay close to gpt-4o. See docs/operations/TROUBLESHOOTING.md.
+INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", "gpt-6.1-terra")
 # Stage 2 (visual_verify_single_candidate) TRIED gpt-4o-mini to cut slow-path
 # latency — rolled back. On the 101-catalog test it dropped 76/101 -> 71/101
 # (2 confirmed false negatives on exact-title-match candidates gpt-4o accepted
@@ -2330,6 +2329,11 @@ def indicative_value(req: IndicativeValueRequest):
         "If trusted artist-market context is supplied, do not choose a band many multiples above it unless the supplied facts make exceptional importance explicit. "
         "If no trusted market context is supplied, do not use museum fame alone to choose V11 or above. "
         "If evidence is weak, choose LOW confidence and a conservative band rather than fake precision. "
+        "Set confidence by how well the supplied facts support the band you chose, not by certainty about an actual price; the disclaimer already covers that. "
+        "HIGH: trusted artist-market context with HIGH confidence is supplied and the work is a typical or major work by that artist. "
+        "MEDIUM: the artist is named and has a well-documented auction market, even when no market context is supplied, or supplied context only loosely fits this work. "
+        "LOW: the artist is unknown, anonymous, a workshop or only loosely attributed, or has no well-documented market. "
+        "Missing dimensions, provenance or condition are normal here and must not lower the confidence on their own. "
         "Respond with one strict JSON object only: "
         '{"valuation_band_id":"V01|V02|...|V14","confidence":"HIGH|MEDIUM|LOW","short_reason":"...","assumptions":["..."]}'
     )

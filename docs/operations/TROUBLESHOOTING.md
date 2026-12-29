@@ -43,7 +43,7 @@ Recognition and visual verification use `gpt-6.2-sol` with reasoning effort `low
 
 To go back before the shutdown date, set `OPENAI_RECOGNITION_MODEL` and `OPENAI_VISUAL_VERIFY_MODEL` to `gpt-4o`.
 
-The value estimate (`OPENAI_INDICATIVE_VALUE_MODEL`) still uses `gpt-4o`. All newer models tried return mostly `LOW` confidence for the current prompt, and the frontend hides `LOW` estimates. After the shutdown the endpoint falls back to the heuristic, or returns no estimate, so the prompt needs a replacement before then.
+The value estimate (`OPENAI_INDICATIVE_VALUE_MODEL`) uses `gpt-6.1-terra`. With the original prompt every newer model answered mostly `LOW`, which caps the band and leaves the work out of the visit total (the artwork card still shows it). The prompt now defines each confidence level. On 29 works, two runs each, the band was within one step of `gpt-4o` for 21, on average 0.2 steps higher, and artists with market context stayed `HIGH` or `MEDIUM`.
 
 ## Wrong artwork
 
