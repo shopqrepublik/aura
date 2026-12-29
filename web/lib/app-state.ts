@@ -350,8 +350,10 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       setState((s) => persistVisitState({
         ...s,
         recognitionRequestId: diagnosticId || s.recognitionRequestId,
-        scanStatus: networkError ? "network_error" : "not_identified",
-        pendingRecognitionImageBase64: networkError ? imageBase64 : null,
+        // A thrown error is always technical. "not_identified" is reserved for
+        // an honest no_match response, and the frame is kept for a retry.
+        scanStatus: networkError ? "network_error" : "service_error",
+        pendingRecognitionImageBase64: imageBase64,
         lastActivityAt: Date.now(),
       }));
     }
@@ -609,6 +611,9 @@ function loadVisitState(): AppState | null {
     if (stored.version !== 1 || !stored.state?.visitStarted) return null;
     return {
       ...stored.state,
+      // The request behind a persisted "scanning" died with the previous page;
+      // restoring it would leave the shutter disabled for the whole visit.
+      scanStatus: stored.state.scanStatus === "scanning" ? null : stored.state.scanStatus,
       favorites: new Set(stored.state.favorites || []),
       added: new Set(stored.state.added || []),
       uncatalogedAdded: new Set(stored.state.uncatalogedAdded || []),

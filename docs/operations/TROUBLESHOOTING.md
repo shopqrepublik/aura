@@ -24,6 +24,27 @@ Check `product_events` table and tracking availability date. Verify event identi
 
 Differentiate validation, DB catalog unavailable, OpenAI key/provider error, no-match, asset fetch rejection and frontend network error. Inspect admin failure rows/logs without raw images. Verify selected museum, active membership/version, candidate count, readiness/rights, and model/threshold. Reproduce only with approved benchmark fixtures.
 
+### Database outage
+
+`/health` does not touch the database, so it stays green while Postgres is down. Check `GET /v1/museums`: `503 DATABASE_UNAVAILABLE` (a bare `500` on releases before this handling existed) means the database is unreachable. If `<project-ref>.supabase.co` does not resolve in DNS, open the Supabase dashboard first: the project may be paused, and the restore window is limited.
+
+During an outage `/v1/recognize` keeps working in a degraded mode: Orsay and Orangerie use the reviewed records bundled with the app, every other museum gets an AI result with `catalog_match_status=not_attempted`, and attempts are not recorded. Look for `recognition.database_unavailable` in the logs.
+
+### OpenAI models
+
+Recognition and visual verification use `gpt-6.2-sol` with reasoning effort `low` (it rejects `none`). It replaced `gpt-4o`, which OpenAI shuts down on 2027-01-14. Benchmark on 2026-12-29, reference images distorted to imitate visitor photos, one run each:
+
+| Model / effort | Open identification | Catalog matches | Wrong catalog matches | False accepts, same artist | Median open / catalog |
+|---|---|---|---|---|---|
+| gpt-4o | 45/63 | 26/40 | 0 | 0/31 | 2.5 / 4.5 s |
+| gpt-6-luna / low | 39/63 | 21/40 | 0 | 1/31 | 4.0 / 5.7 s |
+| gpt-6.1-terra / low | 48/63 | 25/40 | 0 | 0/31 | 5.7 / 7.6 s |
+| gpt-6.2-sol / low | 50/63 | 26/40 | 0 | 0/31 | 5.2 / 6.6 s |
+
+To go back before the shutdown date, set `OPENAI_RECOGNITION_MODEL` and `OPENAI_VISUAL_VERIFY_MODEL` to `gpt-4o`.
+
+The value estimate (`OPENAI_INDICATIVE_VALUE_MODEL`) uses `gpt-6.1-terra`. With the original prompt every newer model answered mostly `LOW`, which caps the band and leaves the work out of the visit total (the artwork card still shows it). The prompt now defines each confidence level. On 29 works, two runs each, the band was within one step of `gpt-4o` for 21, on average 0.2 steps higher, and artists with market context stayed `HIGH` or `MEDIUM`.
+
 ## Wrong artwork
 
 Immediately verify museum isolation and source identity. Disable membership if user harm is material. Compare top candidates, Stage 1 observations and Stage 2 decision; do not “fix” by lowering thresholds globally or inserting title aliases without benchmark regression.

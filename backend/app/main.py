@@ -80,7 +80,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, field_validator
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 load_dotenv()  # reads .env from the repo root if present; no-op otherwise
@@ -89,7 +89,7 @@ load_dotenv()  # reads .env from the repo root if present; no-op otherwise
 # Apple Developer account exists) replace the old anonymous in-memory
 # VISITS dict below -- every /v1/visits* endpoint now requires a verified
 # Supabase JWT and persists to real Postgres (see app/db.py, app/auth.py).
-from .auth import get_current_user, get_optional_current_user  # noqa: E402
+from .auth import get_current_user, get_recognition_user  # noqa: E402
 from .admin import (  # noqa: E402
     _link_analytics_identity,
     _trusted_internal_request,
@@ -109,7 +109,14 @@ from .catalog import (  # noqa: E402
     get_global_recognition_candidates,
     get_institution_runtime_config,
 )
-from .db import SessionLocal, get_db  # noqa: E402
+from .db import (  # noqa: E402
+    DATABASE_OUTAGE_ERRORS,
+    SessionLocal,
+    database_recently_unavailable,
+    get_db,
+    mark_database_available,
+    mark_database_unavailable,
+)
 from .models import Artwork, ArtworkLocalization, InstitutionProfile, Museum, RecognitionAttempt, UncatalogedSighting, User, Visit, VisitArtwork  # noqa: E402
 from .visual_retrieval import rank_visual_candidates, ENCODER_VERSION, PREPROCESSING_VERSION  # noqa: E402
 
@@ -129,6 +136,32 @@ app.add_middleware(
 app.include_router(admin_router)
 
 
+async def _database_unavailable_response(request: Request, exc: Exception) -> JSONResponse:
+    """Report an unreachable database as a retryable 503.
+
+    An unhandled exception becomes a bare 500 produced outside CORSMiddleware,
+    which browsers report as "Failed to fetch" -- i.e. as the visitor's own
+    connection being down.
+    """
+    mark_database_unavailable()
+    print(json.dumps({
+        "event": "database.unavailable",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "path": request.url.path,
+        "error_class": type(exc).__name__,
+        "sanitized_error_message": str(getattr(exc, "orig", None) or exc)[:200],
+    }), flush=True)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": {"error_code": "DATABASE_UNAVAILABLE", "message": "database unavailable"}},
+        headers={"Retry-After": "30"},
+    )
+
+
+for _outage_error in DATABASE_OUTAGE_ERRORS:
+    app.add_exception_handler(_outage_error, _database_unavailable_response)
+
+
 @app.middleware("http")
 async def limit_public_event_body(request: Request, call_next):
     if request.url.path == "/v1/events":
@@ -145,8 +178,10 @@ GENERIC_VISUAL_RETRIEVAL_ENABLED = os.environ.get("GENERIC_VISUAL_RETRIEVAL_ENAB
 MAX_RECOGNITION_IMAGE_BASE64_CHARS = int(os.environ.get("MAX_RECOGNITION_IMAGE_BASE64_CHARS", "8000000"))
 OPENAI_RECOGNITION_RETRIES = int(os.environ.get("OPENAI_RECOGNITION_RETRIES", "2"))
 OPENAI_RECOGNITION_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_RECOGNITION_TIMEOUT_SECONDS", "35"))
-RECOGNITION_MODEL = os.environ.get("OPENAI_RECOGNITION_MODEL", "gpt-4o")
-INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", RECOGNITION_MODEL)
+RECOGNITION_MODEL = os.environ.get("OPENAI_RECOGNITION_MODEL", "gpt-6.2-sol")
+# Not tied to RECOGNITION_MODEL: the value estimate was calibrated separately
+# to stay close to gpt-4o. See docs/operations/TROUBLESHOOTING.md.
+INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", "gpt-6.1-terra")
 # Stage 2 (visual_verify_single_candidate) TRIED gpt-4o-mini to cut slow-path
 # latency — rolled back. On the 101-catalog test it dropped 76/101 -> 71/101
 # (2 confirmed false negatives on exact-title-match candidates gpt-4o accepted
@@ -154,8 +189,13 @@ INDICATIVE_VALUE_MODEL = os.environ.get("OPENAI_INDICATIVE_VALUE_MODEL", RECOGNI
 # in-catalog matches (Cezanne onions, Vetheuil) to wrong rejections, 12/13 ->
 # 11/13. Confident-wrong stayed at 0 in both cases — this is a real-accuracy
 # regression, not a safety one — but "don't regress accuracy" was the explicit
-# bar, so Stage 2 stays on gpt-4o. See README for the full before/after numbers.
-VISUAL_VERIFY_MODEL = "gpt-4o"
+# bar, so Stage 2 stayed on gpt-4o. See README for the full before/after numbers.
+# gpt-4o itself is shut down by OpenAI on 2027-01-14. gpt-6.2-sol matched it on
+# catalog photos and made fewer confident mistakes: docs/operations/TROUBLESHOOTING.md.
+VISUAL_VERIFY_MODEL = os.environ.get("OPENAI_VISUAL_VERIFY_MODEL", "gpt-6.2-sol")
+# Only sent to models newer than the GPT-4 family (see _provider_request_options).
+# gpt-6.2-sol rejects "none".
+OPENAI_RECOGNITION_REASONING_EFFORT = os.environ.get("OPENAI_RECOGNITION_REASONING_EFFORT", "low")
 INDICATIVE_VALUE_CACHE: dict[str, dict] = {}
 
 
@@ -311,10 +351,54 @@ def _log_recognition_event(event: str, **properties) -> None:
         **properties,
     }
     print(json.dumps(payload, ensure_ascii=False, default=str), flush=True)
-    record_product_event_from_server(event, properties)
+    # Each event opens its own connection; skip them during a known outage so
+    # best-effort telemetry cannot add a connect timeout per pipeline stage.
+    if not database_recently_unavailable():
+        record_product_event_from_server(event, properties)
+
+
+def _recognition_database_available(db: Session, recognition_request_id: str) -> bool:
+    """Probe the database once per scan without letting an outage escape."""
+    if database_recently_unavailable():
+        return False
+    try:
+        db.execute(text("SELECT 1"))
+    except DATABASE_OUTAGE_ERRORS as exc:
+        db.rollback()
+        mark_database_unavailable()
+        _log_recognition_event(
+            "recognition.database_unavailable",
+            recognition_request_id=recognition_request_id,
+            stage="database_probe",
+            stage_status="degraded",
+            error_class=type(exc).__name__,
+            sanitized_error_message=str(getattr(exc, "orig", None) or exc)[:200],
+        )
+        return False
+    mark_database_available()
+    return True
+
+
+def _provider_request_options(options: dict) -> dict:
+    """Translate GPT-4-era Chat Completions options for newer models.
+
+    Newer models replace `max_tokens` with `max_completion_tokens` and reason
+    by default, which would spend these small output budgets on hidden tokens.
+    """
+    if str(options.get("model") or "").startswith(("gpt-4", "gpt-3.5", "chatgpt-4o")):
+        return options
+    translated = dict(options)
+    if "max_tokens" in translated:
+        translated["max_completion_tokens"] = translated.pop("max_tokens")
+    translated.setdefault("reasoning_effort", OPENAI_RECOGNITION_REASONING_EFFORT)
+    # Hidden reasoning counts toward the limit, so it needs room of its own.
+    if translated["reasoning_effort"] != "none" and "max_completion_tokens" in translated:
+        translated["max_completion_tokens"] += 4000
+    return translated
 
 
 def _openai_chat_completion_with_retries(client, **kwargs):
+    kwargs = _provider_request_options(kwargs)
     attempts = max(1, OPENAI_RECOGNITION_RETRIES + 1)
     last_error: Optional[Exception] = None
     for attempt in range(attempts):
@@ -2245,6 +2329,11 @@ def indicative_value(req: IndicativeValueRequest):
         "If trusted artist-market context is supplied, do not choose a band many multiples above it unless the supplied facts make exceptional importance explicit. "
         "If no trusted market context is supplied, do not use museum fame alone to choose V11 or above. "
         "If evidence is weak, choose LOW confidence and a conservative band rather than fake precision. "
+        "Set confidence by how well the supplied facts support the band you chose, not by certainty about an actual price; the disclaimer already covers that. "
+        "HIGH: trusted artist-market context with HIGH confidence is supplied and the work is a typical or major work by that artist. "
+        "MEDIUM: the artist is named and has a well-documented auction market, even when no market context is supplied, or supplied context only loosely fits this work. "
+        "LOW: the artist is unknown, anonymous, a workshop or only loosely attributed, or has no well-documented market. "
+        "Missing dimensions, provenance or condition are normal here and must not lower the confidence on their own. "
         "Respond with one strict JSON object only: "
         '{"valuation_band_id":"V01|V02|...|V14","confidence":"HIGH|MEDIUM|LOW","short_reason":"...","assumptions":["..."]}'
     )
@@ -2310,23 +2399,34 @@ def recognize(
     req: RecognizeRequest,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_recognition_user),
 ):
     attempt_id = req.recognition_attempt_id or str(uuid.uuid4())
     recognition_request_id = f"rec_{uuid.uuid4().hex[:16]}"
-    _log_recognition_event("recognition.request_received", recognition_request_id=recognition_request_id, endpoint="/v1/recognize", museum_context_present=bool(req.museum_id), museum_id=req.museum_id or None, locale=req.locale)
     profile = _new_latency_profile(attempt_id) if req.benchmark_mode == "latency_profile" else None
 
-    if req.museum_id and _timed(profile, "api.controlled_preview_check", lambda: _controlled_preview_only(db, req.museum_id)) and not _trusted_internal_request(request):
+    # The catalog and the attempt ledger live in Postgres, but identification
+    # does not: a database outage costs catalog grounding, never the scan.
+    # Probe before the first event so an outage costs one connect timeout.
+    database_available = _timed(profile, "db.availability_probe", lambda: _recognition_database_available(db, recognition_request_id))
+    _log_recognition_event("recognition.request_received", recognition_request_id=recognition_request_id, endpoint="/v1/recognize", museum_context_present=bool(req.museum_id), museum_id=req.museum_id or None, locale=req.locale)
+
+    if database_available and req.museum_id and _timed(profile, "api.controlled_preview_check", lambda: _controlled_preview_only(db, req.museum_id)) and not _trusted_internal_request(request):
         raise HTTPException(status_code=404, detail="institution not found")
-    existing_attempt = _timed(profile, "db.attempt_idempotency_lookup", lambda: db.get(RecognitionAttempt, attempt_id))
+    existing_attempt = _timed(profile, "db.attempt_idempotency_lookup", lambda: db.get(RecognitionAttempt, attempt_id)) if database_available else None
     if existing_attempt is not None:
         if existing_attempt.response_payload:
             return RecognizeResponse(**existing_attempt.response_payload)
         raise HTTPException(status_code=409, detail="recognition attempt is already in progress")
 
     try:
-        if req.museum_id:
+        if not database_available:
+            # Use only the reviewed records shipped with the app, still scoped
+            # to the requested institution. Any other museum gets an empty
+            # catalog and therefore an AI result, never another museum's works.
+            institution_config = None
+            candidates = [row for row in DEMO_ARTWORKS if not req.museum_id or row.get("museum_id") == req.museum_id]
+        elif req.museum_id:
             institution_config = _timed(
                 profile,
                 "db.institution_runtime_config",
@@ -2361,7 +2461,7 @@ def recognize(
                     )
             else:
                 candidates = DEMO_ARTWORKS
-        _log_recognition_event("recognition.context_resolved", recognition_request_id=recognition_request_id, endpoint="/v1/recognize", engine_path="museum_catalog" if req.museum_id else ("visual_retrieval" if GENERIC_VISUAL_RETRIEVAL_ENABLED else ("generic" if GENERIC_RECOGNITION_V11_ENABLED else "legacy_ai_fallback")), museum_context_present=bool(req.museum_id), museum_id=req.museum_id or None, locale=req.locale)
+        _log_recognition_event("recognition.context_resolved", recognition_request_id=recognition_request_id, endpoint="/v1/recognize", engine_path="database_outage_fallback" if not database_available else "museum_catalog" if req.museum_id else ("visual_retrieval" if GENERIC_VISUAL_RETRIEVAL_ENABLED else ("generic" if GENERIC_RECOGNITION_V11_ENABLED else "legacy_ai_fallback")), museum_context_present=bool(req.museum_id), museum_id=req.museum_id or None, locale=req.locale)
         _log_recognition_event("recognition.candidates_ready", recognition_request_id=recognition_request_id, candidate_count=len(candidates), stage="candidate_generation", stage_status="completed")
     except InstitutionNotReadyError as e:
         _log_recognition_event("recognition_configuration_error", museum_id=req.museum_id, reason="institution_not_ready", recognition_attempt_id=attempt_id)
@@ -2371,8 +2471,9 @@ def recognize(
         raise HTTPException(status_code=503, detail=str(e))
 
     internal_test = _trusted_internal_request(request)
-    _timed(profile, "db.analytics_identity_link", lambda: _link_analytics_identity(db, req.anonymous_id, current_user))
-    _timed(profile, "db.analytics_session_validation", lambda: _validate_analytics_session(db, req.session_id, req.anonymous_id, current_user))
+    if database_available:
+        _timed(profile, "db.analytics_identity_link", lambda: _link_analytics_identity(db, req.anonymous_id, current_user))
+        _timed(profile, "db.analytics_session_validation", lambda: _validate_analytics_session(db, req.session_id, req.anonymous_id, current_user))
     attempt = RecognitionAttempt(
         recognition_attempt_id=attempt_id,
         anonymous_id=req.anonymous_id,
@@ -2381,15 +2482,30 @@ def recognize(
         institution_id=req.museum_id or None,
         internal_test=internal_test,
     )
-    db.add(attempt)
-    _timed(profile, "db.attempt_create_commit", lambda: db.commit())
-    _log_recognition_event("recognition.attempt_persisted", recognition_request_id=recognition_request_id, stage="attempt_persistence", stage_status="completed")
+    if database_available:
+        db.add(attempt)
+        _timed(profile, "db.attempt_create_commit", lambda: db.commit())
+    _log_recognition_event("recognition.attempt_persisted", recognition_request_id=recognition_request_id, stage="attempt_persistence", stage_status="completed" if database_available else "skipped")
     started = time.perf_counter()
+
+    def commit_attempt() -> bool:
+        """Save the outcome; losing the ledger row must not lose the result."""
+        if not database_available:
+            return False
+        try:
+            db.commit()
+            return True
+        except DATABASE_OUTAGE_ERRORS as exc:
+            db.rollback()
+            mark_database_unavailable()
+            _log_recognition_event("recognition.persistence_failed", recognition_request_id=recognition_request_id, stage="result_persistence", stage_status="failed", error_class=type(exc).__name__)
+            return False
 
     def finish(response: RecognizeResponse, outcome: str) -> RecognizeResponse:
         response.recognition_request_id = recognition_request_id
         response.recognition_attempt_id = attempt_id
-        attempt.completed_at = datetime.now(timezone.utc)
+        completed_at = datetime.now(timezone.utc)
+        attempt.completed_at = completed_at
         attempt.terminal_outcome = outcome
         if outcome == "ai_result":
             attempt.engine_outcome = "AI_IDENTIFIED_CATALOG_NOT_MATCHED"
@@ -2416,13 +2532,13 @@ def recognize(
         attempt.latency_ms = round((time.perf_counter() - started) * 1000)
         attempt.response_payload = response.model_dump(mode="json")
         _log_recognition_event("recognition.persistence_started", recognition_request_id=recognition_request_id, stage="result_persistence", stage_status="started")
-        _timed(profile, "db.attempt_finish_commit", lambda: db.commit())
-        _log_recognition_event("recognition.persistence_completed", recognition_request_id=recognition_request_id, stage="result_persistence", stage_status="completed")
+        if _timed(profile, "db.attempt_finish_commit", commit_attempt):
+            _log_recognition_event("recognition.persistence_completed", recognition_request_id=recognition_request_id, stage="result_persistence", stage_status="completed")
         _log_recognition_event("recognition.response_success" if response.status in {"matched", "needs_confirmation"} else "recognition.response_no_match", recognition_request_id=recognition_request_id, stage_status="completed", http_status=200, outcome=response.status)
         if outcome == "success":
             try:
                 from .acquisition_transport import emit_scan_success
-                emit_scan_success(acquisition_session_id=req.acquisition_session_id, occurred_at=attempt.completed_at.isoformat(), recognition_attempt_id=attempt_id)
+                emit_scan_success(acquisition_session_id=req.acquisition_session_id, occurred_at=completed_at.isoformat(), recognition_attempt_id=attempt_id)
             except Exception as exc:  # acquisition must never affect recognition
                 _log_recognition_event("acquisition_delivery_error", recognition_attempt_id=attempt_id, error_type=type(exc).__name__)
         response.timings = _latency_profile_summary(profile)
@@ -2434,7 +2550,7 @@ def recognize(
         attempt.engine_outcome = "INVALID_INPUT" if outcome == "invalid_image" else "ENGINE_ERROR"
         attempt.visitor_resolution = "NO_RESULT"
         attempt.latency_ms = round((time.perf_counter() - started) * 1000)
-        db.commit()
+        commit_attempt()
 
     if not req.image_base64:
         fail_request("invalid_image")
@@ -2502,9 +2618,11 @@ def recognize(
         top_candidates = result.get("top_candidates", [])
         stage2_verifier = result.get("stage2_verifier")
         candidate_ids = {a["id"] for a in candidates}
+        # An empty outage catalog was never searched, so it is not a mismatch.
+        unmatched_status = "not_matched" if database_available or candidates else "not_attempted"
 
         if not artwork_id or artwork_id not in candidate_ids:
-            if recognized_but_not_cataloged:
+            if recognized_but_not_cataloged and database_available:
                 _log_uncataloged_sighting(
                     recognized_but_not_cataloged.get("artist"),
                     recognized_but_not_cataloged.get("title"), req.museum_id, db,
@@ -2525,15 +2643,15 @@ def recognize(
                 and (vision or {}).get("recognized", True) is not False
             )
             if ai_high:
-                _log_recognition_event("recognition.response_ai_success", recognition_request_id=recognition_request_id, museum_context_present=bool(req.museum_id), identified_title_present=True, identified_artist_present=True, confidence_band="HIGH", catalog_match_status="not_matched", result_source="ai", http_status=200)
+                _log_recognition_event("recognition.response_ai_success", recognition_request_id=recognition_request_id, museum_context_present=bool(req.museum_id), identified_title_present=True, identified_artist_present=True, confidence_band="HIGH", catalog_match_status=unmatched_status, result_source="ai", http_status=200)
                 return finish(RecognizeResponse(status="matched", confidence=ai_confidence,
                                           recognition_mode="ai_fallback", result_source="ai",
-                                          catalog_match_status="not_matched", confidence_band="HIGH",
+                                          catalog_match_status=unmatched_status, confidence_band="HIGH",
                                           recognized_but_not_cataloged=recognized_but_not_cataloged,
                                           vision=vision, top_candidates=top_candidates,
                                           stage2_verifier=stage2_verifier), "ai_result")
             return finish(RecognizeResponse(status="no_match", confidence=confidence,
-                                      result_source=None, catalog_match_status="not_matched",
+                                      result_source=None, catalog_match_status=unmatched_status,
                                       recognized_but_not_cataloged=recognized_but_not_cataloged,
                                       vision=vision, top_candidates=top_candidates,
                                       stage2_verifier=stage2_verifier), "uncataloged_result" if recognized_but_not_cataloged else "no_match")
