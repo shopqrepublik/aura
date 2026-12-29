@@ -30,6 +30,21 @@ async function authHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+// Scanning never requires an account, so identity must not delay it: when the
+// auth provider is unreachable, supabase-js keeps retrying an expired token's
+// refresh for up to ~30s before getSession() settles.
+async function optionalAuthHeaders(timeoutMs = 3000): Promise<Record<string, string>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const anonymous = new Promise<Record<string, string>>((resolve) => {
+    timer = setTimeout(() => resolve({}), timeoutMs);
+  });
+  try {
+    return await Promise.race([authHeaders().catch(() => ({})), anonymous]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface RecognizeResponse {
   status: "matched" | "needs_confirmation" | "no_match";
   artwork_id: string | null;
@@ -272,7 +287,7 @@ export async function recognize(
   anonymousId?: string,
   sessionId?: string,
 ): Promise<RecognizeResponse> {
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(await authHeaders()) };
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(await optionalAuthHeaders()) };
   try {
     const qaToken = window.sessionStorage.getItem("elyio-trusted-qa-token");
     if (qaToken) headers["X-ELYIO-QA-Token"] = qaToken;

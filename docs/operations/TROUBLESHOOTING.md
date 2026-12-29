@@ -24,6 +24,12 @@ Check `product_events` table and tracking availability date. Verify event identi
 
 Differentiate validation, DB catalog unavailable, OpenAI key/provider error, no-match, asset fetch rejection and frontend network error. Inspect admin failure rows/logs without raw images. Verify selected museum, active membership/version, candidate count, readiness/rights, and model/threshold. Reproduce only with approved benchmark fixtures.
 
+### Database outage
+
+`/health` does not touch the database, so it stays green while Postgres is down. Check `GET /v1/museums`: `503 DATABASE_UNAVAILABLE` (a bare `500` on releases before this handling existed) means the database is unreachable. If `<project-ref>.supabase.co` does not resolve in DNS, open the Supabase dashboard first: the project may be paused, and the restore window is limited.
+
+During an outage `/v1/recognize` keeps working in a degraded mode: Orsay and Orangerie use the reviewed records bundled with the app, every other museum gets an AI result with `catalog_match_status=not_attempted`, and attempts are not recorded. Look for `recognition.database_unavailable` in the logs.
+
 ## Wrong artwork
 
 Immediately verify museum isolation and source identity. Disable membership if user harm is material. Compare top candidates, Stage 1 observations and Stage 2 decision; do not “fix” by lowering thresholds globally or inserting title aliases without benchmark regression.

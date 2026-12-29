@@ -18,10 +18,10 @@ import uuid
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import PyJWKClient
+from jwt import PyJWKClient, PyJWKClientConnectionError
 from sqlalchemy.orm import Session
 
-from .db import get_db
+from .db import DATABASE_OUTAGE_ERRORS, database_recently_unavailable, get_db, mark_database_unavailable
 from .models import User
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
@@ -36,12 +36,19 @@ _optional_bearer_scheme = HTTPBearer(auto_error=False)
 _jwks_client: PyJWKClient | None = None
 
 
+class AuthProviderUnavailableError(HTTPException):
+    """The signing keys could not be fetched, so the token was never judged."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail="auth provider unavailable")
+
+
 def _get_jwks_client() -> PyJWKClient:
     global _jwks_client
     if _jwks_client is None:
         if not SUPABASE_URL:
             raise HTTPException(status_code=503, detail="auth not configured (SUPABASE_URL missing)")
-        _jwks_client = PyJWKClient(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json")
+        _jwks_client = PyJWKClient(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json", timeout=5)
     return _jwks_client
 
 
@@ -51,6 +58,8 @@ def _verify_supabase_jwt(token: str) -> dict:
         return jwt.decode(token, signing_key.key, algorithms=["ES256"], audience="authenticated")
     except HTTPException:
         raise
+    except PyJWKClientConnectionError as e:
+        raise AuthProviderUnavailableError() from e
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"invalid or expired token: {e}")
 
@@ -106,3 +115,24 @@ def get_optional_current_user(
         user.email = email
         db.commit()
     return user
+
+
+def get_recognition_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Optional identity for scanning, which never requires an account.
+
+    An identity outage downgrades the visitor to anonymous. A token that was
+    actually checked and found invalid is still rejected.
+    """
+    if credentials is None or database_recently_unavailable():
+        return None
+    try:
+        return get_optional_current_user(credentials, db)
+    except AuthProviderUnavailableError:
+        return None
+    except DATABASE_OUTAGE_ERRORS:
+        mark_database_unavailable()
+        db.rollback()
+        return None

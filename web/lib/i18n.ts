@@ -282,6 +282,11 @@ const NEW_STRINGS: Record<string, LocalizedText> = {
     fr: "Connexion perdue. La reconnaissance nécessite Internet.",
     "zh-Hans": "网络连接已断开。识别需要联网。",
   },
+  recognition_service_error: {
+    en: "Recognition is temporarily unavailable. Please try again.",
+    fr: "La reconnaissance est momentanément indisponible. Veuillez réessayer.",
+    "zh-Hans": "识别服务暂时不可用，请重试。",
+  },
   retry_recognition: { en: "Retry recognition", fr: "Réessayer la reconnaissance", "zh-Hans": "重新识别" },
   scanning: { en: "Analyzing…", fr: "Analyse en cours…", "zh-Hans": "识别中…" },
   pending_review: { en: "Pending review", fr: "En cours de révision", "zh-Hans": "待审核" },

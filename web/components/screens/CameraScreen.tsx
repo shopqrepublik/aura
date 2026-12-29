@@ -117,6 +117,7 @@ export default function CameraScreen({
 
   const failed = state.scanStatus === "not_identified";
   const networkError = state.scanStatus === "network_error";
+  const serviceError = state.scanStatus === "service_error";
   const scanning = state.scanStatus === "scanning";
 
   return (
@@ -172,6 +173,8 @@ export default function CameraScreen({
           <div className="text-[15px] font-[600] text-white tracking-[-0.01em] drop-shadow">
             {networkError
               ? tt("recognition_network_error", state.locale)
+              : serviceError
+                ? tt("recognition_service_error", state.locale)
               : failed
                 ? tt("we_could_not_identify", state.locale)
                 : tt("frame_artwork_fully", state.locale)}
@@ -224,7 +227,7 @@ export default function CameraScreen({
 
       <canvas ref={canvasRef} className="hidden" />
 
-      {networkError && state.pendingRecognitionImageBase64 && (
+      {(networkError || serviceError) && state.pendingRecognitionImageBase64 && (
         <div className="absolute left-1/2 bottom-[132px] -translate-x-1/2 z-20 flex flex-col items-center gap-1">
           <button type="button" onClick={() => onCapture(state.pendingRecognitionImageBase64 as string)} className="h-[38px] px-4 rounded-full bg-[#F5E6B8] text-[#181714] text-[13px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.32)] active:scale-[0.98] transition-transform">
             {tt("retry_recognition", state.locale)}
