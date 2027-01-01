@@ -72,6 +72,11 @@ class ArtworkStoryTests(unittest.TestCase):
             self.assertEqual(response.status_code, 422)
             provider.assert_not_called()
 
+    def test_value_note_hides_internal_wording(self):
+        internal = "A conservative indicative band for a named French Baroque painting, without supplied artist-market context."
+        self.assertEqual(main._visitor_short_reason(internal), "A rough range for works of this kind.")
+        self.assertEqual(main._visitor_short_reason("His paintings rarely come to market."), "His paintings rarely come to market.")
+
 
 if __name__ == "__main__":
     unittest.main()

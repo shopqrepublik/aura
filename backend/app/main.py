@@ -2167,6 +2167,17 @@ def _indicative_value_eligible(req: IndicativeValueRequest) -> tuple[bool, str]:
     return False, "insufficient evidence for indicative range"
 
 
+def _visitor_short_reason(value: Any) -> str:
+    """Keep the model's notes about its own inputs away from visitors.
+
+    Filtered here because rewording the calibrated prompt moved the bands.
+    """
+    text = str(value or "").strip()
+    if not text or re.search(r"\b(suppl(y|ied)|provided|context|bands?|evidence|confidence|conservative|facts|input|anchor)\b", text, re.I):
+        return "A rough range for works of this kind."
+    return text[:260]
+
+
 def _normalize_indicative_estimate(data: Dict[str, Any], req: IndicativeValueRequest, fingerprint: str) -> Optional[dict]:
     band_id = str(data.get("valuation_band_id") or "").upper().strip()
     if band_id not in VALUATION_BANDS:
@@ -2220,7 +2231,7 @@ def _normalize_indicative_estimate(data: Dict[str, Any], req: IndicativeValueReq
         "high_eur": high_eur,
         "valuation_band_id": band_id,
         "confidence": confidence,
-        "short_reason": str(data.get("short_reason") or "A rough range for works of this kind.")[:260],
+        "short_reason": _visitor_short_reason(data.get("short_reason")),
         "assumptions": assumptions,
         "model": INDICATIVE_VALUE_MODEL,
         "version": INDICATIVE_VALUE_VERSION,
@@ -2338,9 +2349,6 @@ def indicative_value(req: IndicativeValueRequest):
         "MEDIUM: the artist is named and has a well-documented auction market, even when no market context is supplied, or supplied context only loosely fits this work. "
         "LOW: the artist is unknown, anonymous, a workshop or only loosely attributed, or has no well-documented market. "
         "Missing dimensions, provenance or condition are normal here and must not lower the confidence on their own. "
-        "short_reason is read by museum visitors: one plain sentence on why works like this one are sought after, such as the artist's standing, rarity or the kind of work. "
-        "Do not describe the artist's style in general terms and do not invent facts. "
-        "Never mention bands, confidence, supplied facts, missing data or market context in it. "
         "Respond with one strict JSON object only: "
         '{"valuation_band_id":"V01|V02|...|V14","confidence":"HIGH|MEDIUM|LOW","short_reason":"...","assumptions":["..."]}'
     )
