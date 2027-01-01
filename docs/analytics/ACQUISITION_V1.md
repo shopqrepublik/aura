@@ -8,7 +8,7 @@ is inferred from a social referrer. Existing product routes and event names
 are unchanged, and acquisition delivery never delays navigation.
 
 The backend recognition endpoint accepts an optional acquisition session ID.
-At the existing successful recognition boundary it emits one signed,
+At the existing successful recognition boundary (catalog and AI-only results) it emits one signed,
 authoritative `scan_success` envelope to AGENT using the recognition attempt
 ID as the stable event identity. The envelope contains no image, provider
 payload, location, or user identity. Missing or failed acquisition delivery

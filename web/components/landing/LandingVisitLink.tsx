@@ -1,20 +1,10 @@
 "use client";
 
-import { useRef } from "react";
 import Link from "next/link";
-import { trackGoogleEvent } from "@/lib/analytics";
-import type { MouseEvent, PointerEvent, ReactNode } from "react";
+import { useVisitHref } from "@/components/VisitLink";
+import type { MouseEvent, ReactNode } from "react";
 
-type TrackedNativeEvent = Event & { __elyioBeginVisitTracked?: boolean };
-
-function localeFromHref(href: string) {
-  try {
-    return new URL(href, window.location.href).searchParams.get("locale") || "en";
-  } catch {
-    return "en";
-  }
-}
-
+// begin_visit is emitted by MarketingRuntime from data-ga-begin-visit.
 export default function LandingVisitLink({
   className,
   href,
@@ -26,32 +16,10 @@ export default function LandingVisitLink({
   sourceSurface: "landing_header" | "landing_hero" | "landing_footer";
   children: ReactNode;
 }) {
-  const pointerTracked = useRef(false);
-
-  const trackBeginVisit = (event: MouseEvent<HTMLAnchorElement> | PointerEvent<HTMLAnchorElement>) => {
-    const nativeEvent = event.nativeEvent as TrackedNativeEvent;
-    if (nativeEvent.__elyioBeginVisitTracked) return;
-    nativeEvent.__elyioBeginVisitTracked = true;
-    trackGoogleEvent("begin_visit", {
-      locale: localeFromHref(event.currentTarget.href),
-      source_surface: sourceSurface,
-    });
-  };
-
-  const handlePointerDown = (event: PointerEvent<HTMLAnchorElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    pointerTracked.current = true;
-    trackBeginVisit(event);
-  };
+  const visitHref = useVisitHref(href);
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (pointerTracked.current) {
-      pointerTracked.current = false;
-      (event.nativeEvent as TrackedNativeEvent).__elyioBeginVisitTracked = true;
-    } else {
-      trackBeginVisit(event);
-    }
     const target = event.currentTarget.href;
     const before = window.location.href;
     window.setTimeout(() => {
@@ -60,7 +28,7 @@ export default function LandingVisitLink({
   };
 
   return (
-    <Link className={className} href={href} data-ga-begin-visit={sourceSurface} onPointerDown={handlePointerDown} onClick={handleClick}>
+    <Link className={className} href={visitHref} data-ga-begin-visit={sourceSurface} onClick={handleClick}>
       {children}
     </Link>
   );

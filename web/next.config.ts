@@ -12,6 +12,18 @@ import type { NextConfig } from "next";
 // CORS-enabled proxy), so Wikimedia itself must stay allowed or those break.
 const BACKEND_ORIGIN = "https://api.elyio.co";
 const SUPABASE_ORIGIN = "https://smjvufoavwmenodxcmlg.supabase.co";
+// lib/analytics.ts ACQUISITION_URL. Missing here until 2027-01, which made the
+// browser block every acquisition request.
+const ACQUISITION_ORIGIN = new URL(process.env.NEXT_PUBLIC_ACQUISITION_URL || "https://agent.elyio.co").origin;
+
+// An advertising platform is allowed only in a build that has its Pixel ID.
+// OpenAI's list is its documented CSP; Meta and TikTok use their SDK hosts.
+const AD_SOURCES = [
+  { id: process.env.NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID, script: "https://bzrcdn.openai.com", img: "https://bzr.openai.com", connect: "https://bzr.openai.com https://bzrcdn.openai.com" },
+  { id: process.env.NEXT_PUBLIC_META_PIXEL_ID, script: "https://connect.facebook.net", img: "https://www.facebook.com", connect: "https://www.facebook.com https://connect.facebook.net" },
+  { id: process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID, script: "https://analytics.tiktok.com", img: "https://analytics.tiktok.com", connect: "https://analytics.tiktok.com" },
+].filter((source) => source.id?.trim());
+const adSources = (kind: "script" | "img" | "connect") => AD_SOURCES.map((source) => ` ${source[kind]}`).join("");
 
 // 'unsafe-inline' on script-src/style-src: Next.js's own hydration payload
 // is an inline <script> tag (not a src=), and this app's components lean
@@ -20,11 +32,11 @@ const SUPABASE_ORIGIN = "https://smjvufoavwmenodxcmlg.supabase.co";
 // ask here is a starter policy that doesn't break the app today.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://us-assets.i.posthog.com https://eu-assets.i.posthog.com",
+  `script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://us-assets.i.posthog.com https://eu-assets.i.posthog.com${adSources("script")}`,
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: ${BACKEND_ORIGIN} https://*.wikimedia.org`,
+  `img-src 'self' data: ${BACKEND_ORIGIN} https://*.wikimedia.org${adSources("img")}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${BACKEND_ORIGIN} ${SUPABASE_ORIGIN} https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://us.i.posthog.com https://eu.i.posthog.com https://us-assets.i.posthog.com https://eu-assets.i.posthog.com`,
+  `connect-src 'self' ${BACKEND_ORIGIN} ${SUPABASE_ORIGIN} ${ACQUISITION_ORIGIN} https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://us.i.posthog.com https://eu.i.posthog.com https://us-assets.i.posthog.com https://eu-assets.i.posthog.com${adSources("connect")}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
