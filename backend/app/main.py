@@ -69,18 +69,20 @@ import os
 import random
 import re
 import time
+import unicodedata
 import uuid
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Optional, List, Dict, Any, Callable
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import case, func, or_, text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
 load_dotenv()  # reads .env from the repo root if present; no-op otherwise
@@ -117,7 +119,7 @@ from .db import (  # noqa: E402
     mark_database_available,
     mark_database_unavailable,
 )
-from .models import Artwork, ArtworkLocalization, InstitutionProfile, Museum, RecognitionAttempt, UncatalogedSighting, User, Visit, VisitArtwork  # noqa: E402
+from .models import Artwork, ArtworkLocalization, InstitutionProfile, Museum, RecognitionAttempt, RememberedResult, UncatalogedSighting, User, Visit, VisitArtwork  # noqa: E402
 from .visual_retrieval import rank_visual_candidates, ENCODER_VERSION, PREPROCESSING_VERSION  # noqa: E402
 
 app = FastAPI(title="AURA API", version="0.1.0")
@@ -196,7 +198,9 @@ VISUAL_VERIFY_MODEL = os.environ.get("OPENAI_VISUAL_VERIFY_MODEL", "gpt-6.2-sol"
 # Only sent to models newer than the GPT-4 family (see _provider_request_options).
 # gpt-6.2-sol rejects "none".
 OPENAI_RECOGNITION_REASONING_EFFORT = os.environ.get("OPENAI_RECOGNITION_REASONING_EFFORT", "low")
-INDICATIVE_VALUE_CACHE: dict[str, dict] = {}
+REMEMBERED_RESULTS: "OrderedDict[str, dict]" = OrderedDict()
+REMEMBERED_RESULTS_MAX = 5000
+REMEMBERED_RESULT_MAX_AGE = timedelta(days=180)
 
 
 
@@ -2124,6 +2128,134 @@ VALUATION_BANDS: dict[str, tuple[int, int]] = {
 }
 
 
+# ---- Remembering finished results ----------------------------------------
+# The price of a work does not depend on who photographed it, so the second
+# scan of a work reuses it. The model words the details a little
+# differently on each scan (date, movement, article, punctuation), therefore
+# the key is the work's identity and not the full request.
+_LEADING_ARTICLE = re.compile(r"^(?:the|a|an|le|la|les|l|un|une|der|die|das|il|lo|el|los|las|de|het)\s+(?=\S)")
+# One artist made many works under titles like these; only the year tells them apart.
+_GENERIC_TITLE = re.compile(
+    r"\b(?:untitled|sans titre|senza titolo|ohne titel|self ?portrait|autoportrait|selbstbildnis|still life|nature morte|stilleben|landscape|paysage|"
+    r"portrait|composition|study|etude|sketch|nude|nu|bather|bathers|baigneuses?|bouquet|flowers|fleurs|vase|bowl|head|bust|torso|figure|"
+    r"abstract|improvisation|concetto spaziale|water ?lilies|nympheas|haystacks?|sunflowers|madonna|virgin and child|crucifixion|annunciation)\b"
+    r"|自画像|静物|无题|肖像|风景|习作"
+)
+_UNKNOWN_ARTIST = re.compile(r"^(?:unknown|unidentified|anonymous|anonyme|inconnu|artiste inconnu|佚名|未知)|\b(?:workshop|atelier|school|circle|follower|century|culture|dynasty)\b")
+_SCULPTURE = re.compile(r"sculpt|statu|marble|bronze|bust|relief|plaster")
+_ON_PAPER = re.compile(r"drawing|print|etching|engraving|lithograph|woodcut|watercolou?r|pastel|sketch|photograph|poster")
+
+
+def _identity_text(value: Optional[str]) -> str:
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    plain = "".join(char for char in decomposed if not unicodedata.combining(char)).casefold()
+    return re.sub(r"[\W_]+", " ", plain).strip()
+
+
+def _work_identity(artist: Optional[str], title: Optional[str], date: Optional[str], object_type: Optional[str]) -> Optional[list]:
+    """What makes two scans the same work, or None when that cannot be told."""
+    artist_key, title_key = _identity_text(artist), _LEADING_ARTICLE.sub("", _identity_text(title))
+    if not artist_key or not title_key or _UNKNOWN_ARTIST.search(artist_key):
+        return None
+    kind = _identity_text(object_type)
+    form = "sculpture" if _SCULPTURE.search(kind) else "paper" if _ON_PAPER.search(kind) else ""
+    identity = [artist_key, title_key, form]
+    if _GENERIC_TITLE.search(title_key):
+        year = re.search(r"(?<!\d)\d{4}(?!\d)", date or "")
+        if not year:
+            return None
+        identity.append(year[0])
+    return identity
+
+
+def _remembered_key(kind: str, parts: list) -> str:
+    return f"{kind}:" + hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+# The endpoint takes its facts from the browser, so anyone can send it
+# anything. Only works this server itself has recognized are kept for good.
+_RECENTLY_RECOGNIZED: "OrderedDict[tuple, None]" = OrderedDict()
+_REMEMBER_LOCK = Lock()
+_remembered_table_missing = False
+
+
+def _note_recognized_work(work: dict) -> None:
+    with _REMEMBER_LOCK:
+        _RECENTLY_RECOGNIZED[(_identity_text(work.get("artist")), _identity_text(work.get("title")))] = None
+        while len(_RECENTLY_RECOGNIZED) > REMEMBERED_RESULTS_MAX:
+            _RECENTLY_RECOGNIZED.popitem(last=False)
+
+
+def _keep_in_memory(key: str, payload: dict) -> None:
+    with _REMEMBER_LOCK:
+        REMEMBERED_RESULTS[key] = payload
+        REMEMBERED_RESULTS.move_to_end(key)
+        while len(REMEMBERED_RESULTS) > REMEMBERED_RESULTS_MAX:
+            REMEMBERED_RESULTS.popitem(last=False)
+
+
+def _with_remembered_table(action: Callable[[Session], Any]) -> Any:
+    """Best effort: a missing table or a database outage only costs speed."""
+    global _remembered_table_missing
+    if SessionLocal is None or _remembered_table_missing or database_recently_unavailable():
+        return None
+    db = SessionLocal()
+    try:
+        return action(db)
+    except DATABASE_OUTAGE_ERRORS as exc:
+        db.rollback()
+        # SQLite reports a missing table as an OperationalError as well.
+        if "no such table" in str(exc):
+            _remembered_table_missing = True
+        else:
+            mark_database_unavailable()
+    except ProgrammingError:  # the migration has not been applied
+        db.rollback()
+        _remembered_table_missing = True
+        _log_recognition_event("remembered_results.table_missing")
+    except Exception as exc:
+        db.rollback()
+        _log_recognition_event("remembered_results.failed", error_class=type(exc).__name__)
+    finally:
+        db.close()
+    return None
+
+
+def _recall(key: str) -> Optional[dict]:
+    with _REMEMBER_LOCK:
+        if key in REMEMBERED_RESULTS:
+            REMEMBERED_RESULTS.move_to_end(key)
+            return REMEMBERED_RESULTS[key]
+
+    def read(db: Session) -> Optional[dict]:
+        row = db.get(RememberedResult, key)
+        oldest = datetime.now(timezone.utc).replace(tzinfo=None) - REMEMBERED_RESULT_MAX_AGE
+        return row.payload if row and row.created_at.replace(tzinfo=None) > oldest else None
+
+    payload = _with_remembered_table(read)
+    if payload:
+        _keep_in_memory(key, payload)
+    return payload
+
+
+def _remember(kind: str, key: str, payload: dict, artist: Optional[str], title: Optional[str], tasks: BackgroundTasks) -> None:
+    _keep_in_memory(key, payload)
+    with _REMEMBER_LOCK:
+        recognized_here = (_identity_text(artist), _identity_text(title)) in _RECENTLY_RECOGNIZED
+    if recognized_here:
+        # Saved after the answer has gone out, so the visitor does not wait.
+        tasks.add_task(_with_remembered_table, lambda db: (
+            db.merge(RememberedResult(cache_key=key, kind=kind, payload=payload, created_at=datetime.now(timezone.utc).replace(tzinfo=None))),
+            db.commit(),
+        ))
+
+
+def _indicative_value_key(req: IndicativeValueRequest, fingerprint: str) -> str:
+    identity = _work_identity(req.artist, req.title, req.date, req.object_type)
+    context = req.existing_market_context.model_dump() if req.existing_market_context else None
+    return _remembered_key("value", [INDICATIVE_VALUE_VERSION, INDICATIVE_VALUE_MODEL, *([identity, context] if identity else [fingerprint])])
+
+
 def _indicative_value_fingerprint(req: IndicativeValueRequest) -> str:
     payload = {
         "version": INDICATIVE_VALUE_VERSION,
@@ -2302,17 +2434,18 @@ def _highest_band_with_high_at_or_below(max_high_eur: float) -> str:
 
 
 @app.post("/v1/indicative-value", response_model=IndicativeValueResponse)
-def indicative_value(req: IndicativeValueRequest):
+def indicative_value(req: IndicativeValueRequest, tasks: BackgroundTasks):
     eligible, reason = _indicative_value_eligible(req)
     if not eligible:
         return IndicativeValueResponse(eligible=False, reason=reason)
     fingerprint = _indicative_value_fingerprint(req)
-    if fingerprint in INDICATIVE_VALUE_CACHE:
-        return IndicativeValueResponse(eligible=True, estimate=INDICATIVE_VALUE_CACHE[fingerprint])
+    key = _indicative_value_key(req, fingerprint)
+    remembered = _recall(key)
+    if remembered:
+        return IndicativeValueResponse(eligible=True, estimate=remembered)
     if not OPENAI_API_KEY:
         estimate = _heuristic_indicative_estimate(req, fingerprint)
         if estimate:
-            INDICATIVE_VALUE_CACHE[fingerprint] = estimate
             return IndicativeValueResponse(eligible=True, estimate=estimate)
         return IndicativeValueResponse(eligible=False, reason="OpenAI key unavailable and no trusted market context supplied")
 
@@ -2350,11 +2483,13 @@ def indicative_value(req: IndicativeValueRequest):
         )
         data = json.loads(resp.choices[0].message.content)
         estimate = _normalize_indicative_estimate(data, req, fingerprint)
+        if estimate:
+            _remember("value", key, estimate, req.artist, req.title, tasks)
     except Exception:
+        # A stand-in for one failed call; the next scan asks the model again.
         estimate = _heuristic_indicative_estimate(req, fingerprint)
     if not estimate:
         return IndicativeValueResponse(eligible=False, reason="estimate validation failed")
-    INDICATIVE_VALUE_CACHE[fingerprint] = estimate
     return IndicativeValueResponse(eligible=True, estimate=estimate)
 
 
@@ -2622,6 +2757,8 @@ def recognize(
         unmatched_status = "not_matched" if database_available or candidates else "not_attempted"
 
         if not artwork_id or artwork_id not in candidate_ids:
+            if recognized_but_not_cataloged:
+                _note_recognized_work(recognized_but_not_cataloged)
             if recognized_but_not_cataloged and database_available:
                 _log_uncataloged_sighting(
                     recognized_but_not_cataloged.get("artist"),
