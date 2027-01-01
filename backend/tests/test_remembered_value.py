@@ -58,7 +58,7 @@ class RememberedValueTests(unittest.TestCase):
         self.assertEqual(calls, 1)
         for fields in (
             {"date": "c. 1635–1638", "movement": "French Baroque", "museum": None},
-            {"title": "Cheat with the Ace of Diamonds", "object_type": "oil painting"},
+            {"title": "Cheat with Ace of Diamonds", "object_type": "oil painting"},
             {"artist": "GEORGES DE LA TOUR", "title": "The cheat, with the ace of diamonds."},
         ):
             again, calls = self.value("V07", **fields)

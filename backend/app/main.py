@@ -2133,7 +2133,9 @@ VALUATION_BANDS: dict[str, tuple[int, int]] = {
 # scan of a work reuses it. The model words the details a little
 # differently on each scan (date, movement, article, punctuation), therefore
 # the key is the work's identity and not the full request.
-_LEADING_ARTICLE = re.compile(r"^(?:the|a|an|le|la|les|l|un|une|der|die|das|il|lo|el|los|las|de|het)\s+(?=\S)")
+# English articles come and go anywhere ("Still Life with a Herring").
+_ENGLISH_ARTICLES = re.compile(r"\b(?:the|an?)\s+(?=\S)")
+_LEADING_ARTICLE = re.compile(r"^(?:le|la|les|l|un|une|der|die|das|il|lo|el|los|las|de|het)\s+(?=\S)")
 # One artist made many works under titles like these; only the year tells them apart.
 _GENERIC_TITLE = re.compile(
     r"\b(?:untitled|sans titre|senza titolo|ohne titel|self ?portrait|autoportrait|selbstbildnis|still life|nature morte|stilleben|landscape|paysage|"
@@ -2154,7 +2156,7 @@ def _identity_text(value: Optional[str]) -> str:
 
 def _work_identity(artist: Optional[str], title: Optional[str], date: Optional[str], object_type: Optional[str]) -> Optional[list]:
     """What makes two scans the same work, or None when that cannot be told."""
-    artist_key, title_key = _identity_text(artist), _LEADING_ARTICLE.sub("", _identity_text(title))
+    artist_key, title_key = _identity_text(artist), _LEADING_ARTICLE.sub("", _ENGLISH_ARTICLES.sub("", _identity_text(title)))
     if not artist_key or not title_key or _UNKNOWN_ARTIST.search(artist_key):
         return None
     kind = _identity_text(object_type)
