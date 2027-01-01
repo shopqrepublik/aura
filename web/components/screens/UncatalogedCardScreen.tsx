@@ -42,6 +42,7 @@ export default function UncatalogedCardScreen({
 
   const enrichment = sighting?.enrichment;
   const sightingId = sighting?.id;
+  const imageUrl = sighting?.imageUrl;
   const story = enrichment ? storyForLocale(enrichment, state.locale) : null;
   const [attempt, setAttempt] = useState(0);
   const requestKey = `${sightingId}:${state.locale}:${attempt}`;
@@ -50,11 +51,11 @@ export default function UncatalogedCardScreen({
   useEffect(() => {
     if (!enrichment || !sightingId || !storyMissing) return;
     let cancelled = false;
-    loadArtworkStory(enrichment, state.locale)
+    loadArtworkStory(enrichment, state.locale, imageUrl)
       .then((loaded) => { if (!cancelled) onStoryLoaded(sightingId, state.locale, loaded); })
       .catch(() => { if (!cancelled) setFailedKey(requestKey); });
     return () => { cancelled = true; };
-  }, [enrichment, onStoryLoaded, requestKey, sightingId, state.locale, storyMissing]);
+  }, [enrichment, imageUrl, onStoryLoaded, requestKey, sightingId, state.locale, storyMissing]);
   if (!sighting || !enrichment) return null;
 
   const content = story ? story[state.mode] || story.normal : null;

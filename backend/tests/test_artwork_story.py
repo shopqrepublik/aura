@@ -56,6 +56,16 @@ class ArtworkStoryTests(unittest.TestCase):
             self.assertEqual(response.status_code, 502, content)
         self.assertEqual(main.ARTWORK_STORY_CACHE, {})
 
+    def test_photo_is_sent_to_the_model_as_an_image(self):
+        _, provider = self.ask(json.dumps(story()), image_base64="AAAA")
+        facts, photo = provider.call_args.kwargs["messages"][1]["content"]
+        self.assertNotIn("image_base64", facts["text"])
+        self.assertTrue(photo["image_url"]["url"].endswith("base64,AAAA"))
+        main.ARTWORK_STORY_CACHE.clear()
+        response, provider = self.ask("unused", image_base64="not base64!")
+        self.assertEqual(response.status_code, 400)
+        provider.assert_not_called()
+
     def test_oversized_input_is_rejected_before_the_provider(self):
         for fields in ({"title": "x" * 301}, {"observations": ["x" * 401]}, {"observations": ["x"] * 13}, {"locale": "ru"}):
             response, provider = self.ask("unused", **fields)

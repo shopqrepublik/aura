@@ -362,7 +362,8 @@ export interface ArtworkStoryResponse {
 
 export async function getArtworkStory(
   input: { artist: string | null; title: string; date: string | null; objectType: string | null; subject: string | null; observations: string[] },
-  locale: string
+  locale: string,
+  imageBase64?: string | null
 ): Promise<ArtworkStoryResponse> {
   const clip = (value: string | null, max: number) => value ? value.slice(0, max) : null;
   const res = await fetchWithTimeout(`${BACKEND_URL}/v1/artwork-story`, {
@@ -376,6 +377,7 @@ export async function getArtworkStory(
       subject: clip(input.subject, 400),
       observations: input.observations.slice(0, 12).map((item) => item.slice(0, 400)),
       locale,
+      image_base64: imageBase64 || null,
     }),
   }, 60000);
   if (!res.ok) throw new Error(`/v1/artwork-story failed: ${res.status}`);

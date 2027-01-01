@@ -264,7 +264,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
           // Start writing the story while the value is being estimated; the
           // card joins this same request when it opens.
           if (!storyForLocale(identified.enrichment, state.locale)) {
-            loadArtworkStory(identified.enrichment, state.locale).catch(() => {});
+            loadArtworkStory(identified.enrichment, state.locale, identified.imageUrl).catch(() => {});
           }
           const sighting = await enrichUncatalogedSightingValue(identified, state.museumName);
           setState((s) => persistVisitState(applyVisitGameUnlocks({

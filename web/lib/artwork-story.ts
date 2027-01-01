@@ -29,13 +29,13 @@ function cacheKey(enrichment: GeneratedEnrichment, locale: Locale): string {
   return CACHE_PREFIX + [locale, ...identity].map((part) => (part || "").trim().toLowerCase()).join("|");
 }
 
-export function loadArtworkStory(enrichment: GeneratedEnrichment, locale: Locale): Promise<ArtworkStory> {
+export function loadArtworkStory(enrichment: GeneratedEnrichment, locale: Locale, imageUrl?: string | null): Promise<ArtworkStory> {
   const key = cacheKey(enrichment, locale);
   const cached = readCache(key);
   if (cached) return Promise.resolve(cached);
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const request = api.getArtworkStory(storyInput(enrichment), locale)
+  const request = api.getArtworkStory(storyInput(enrichment), locale, photoBase64(imageUrl))
     .then((raw) => {
       const story: ArtworkStory = { normal: toContent(raw.normal), simple: toContent(raw.simple), kids: toContent(raw.kids) };
       writeCache(key, story);
@@ -44,6 +44,10 @@ export function loadArtworkStory(enrichment: GeneratedEnrichment, locale: Locale
     .finally(() => inFlight.delete(key));
   inFlight.set(key, request);
   return request;
+}
+
+function photoBase64(imageUrl: string | null | undefined): string | null {
+  return /^data:image\/[a-z]+;base64,(.+)$/i.exec(imageUrl || "")?.[1] || null;
 }
 
 function toContent(raw: api.ArtworkStoryModeResponse): GeneratedModeContent {

@@ -60,6 +60,7 @@ try {
   assert.equal(await museumPill.count(), 0, "museum pill must not cover the result");
   assert.equal(await page.getByText("laptop").count(), 0, "raw photo description shown to the visitor");
 
+  assert.ok(storyRequests[0].image_base64?.length > 1000, "the story must be checked against the visitor's photo");
   answerStory(json(502, {}));
   await page.getByText("its story didn't load").waitFor();
   await shoot("2-failed");
