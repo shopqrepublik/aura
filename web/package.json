@@ -22,6 +22,7 @@
     "test:museum-context": "node scripts/museum-context-regression.mjs",
     "test:ai-result": "node scripts/ai-result-regression.mjs",
     "test:recognition-recovery": "node scripts/recognition-recovery-regression.mjs",
+    "test:story-card": "node scripts/story-card-regression.mjs",
     "indexnow": "node scripts/submit-indexnow.mjs"
   },
   "dependencies": {
