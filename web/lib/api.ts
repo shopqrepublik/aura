@@ -4,21 +4,11 @@
 // if your backend runs elsewhere.
 // Exported so lib/visitPalette.ts can build the /v1/image-proxy URL for the
 // Recap PNG export without duplicating this fallback logic.
+import { acquisitionSessionId } from "./analytics";
 import { supabase } from "./supabase";
 import type { Artwork, ValueReveal } from "./types";
 
 export const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8090";
-
-function acquisitionSessionId(): string | undefined {
-  try {
-    const key = "elyio-acquisition-session";
-    const stored = JSON.parse(window.localStorage.getItem(key) || "null") as { id?: string; expires?: number } | null;
-    if (stored?.id && Number(stored.expires) > Date.now()) return stored.id;
-    const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-    window.localStorage.setItem(key, JSON.stringify({ id, expires: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
-    return id;
-  } catch { return undefined; }
-}
 
 // /v1/visits* now requires a real signed-in user (backend/app/auth.py
 // verifies this as a Supabase JWT) -- getSession() reads from supabase-js's

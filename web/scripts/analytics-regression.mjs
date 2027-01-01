@@ -64,6 +64,7 @@ async function runRecognitionScenario(browser, name, recognizeBody, expected) {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Accept" }).click();
   await page.locator("#elyio-ga4").waitFor({ state: "attached" });
+  await page.getByRole("button", { name: /Choose museum/ }).click();
   await page.getByRole("button", { name: /Musée du Louvre/ }).click();
   await page.getByRole("button", { name: "Capture" }).waitFor();
   await page.getByRole("button", { name: "Capture" }).click();
@@ -81,7 +82,7 @@ async function runRecognitionScenario(browser, name, recognizeBody, expected) {
   await context.close();
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] });
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await context.addInitScript(() => {
@@ -111,6 +112,7 @@ try {
 
   await page.getByRole("button", { name: "Accept" }).click();
   await page.locator("#elyio-ga4").waitFor({ state: "attached" });
+  await page.waitForTimeout(200);
   assert.equal(await page.locator("#elyio-ga4").count(), 1, "exactly one Google tag");
   const acceptedCalls = await page.evaluate(() => (window.dataLayer || []).map((entry) => Array.from(entry)));
   const acceptedCount = (name) => acceptedCalls.filter((call) => call[0] === "event" && call[1] === name).length;
@@ -127,7 +129,8 @@ try {
     const probe = document.createElement("button");
     probe.dataset.gaBeginVisit = "landing_hero";
     document.body.appendChild(probe);
-    probe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    probe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); // a touch alone is not a visit
+    probe.click();
     probe.remove();
     window.gtag = original;
     const after = (window.dataLayer || []).filter((entry) => Array.from(entry)[0] === "event" && Array.from(entry)[1] === "begin_visit").length;
@@ -148,7 +151,8 @@ try {
 
   const visitUrl = new URL(page.url());
   assert.equal(visitUrl.pathname, "/visit", "landing CTA must navigate to /visit");
-  assert.equal(visitUrl.searchParams.get("from"), "organic", "landing CTA must preserve from");
+  assert.equal(visitUrl.searchParams.get("from"), "qa_referral", "a tagged visit must not become organic");
+  assert.equal(visitUrl.searchParams.get("utm_campaign"), "analytics3", "landing CTA must preserve the campaign");
   assert.equal(visitUrl.searchParams.get("landing"), "home", "landing CTA must preserve landing");
   assert.equal(visitUrl.searchParams.get("locale"), "en", "landing CTA must preserve locale");
   const beginVisitCalls = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("elyio-test-gtag-calls") || "[]"));
@@ -156,6 +160,7 @@ try {
   assert.equal(beginVisitCount, 1, "single begin_visit per CTA click");
 
   assert.equal(await page.getByRole("button", { name: "Begin your visit" }).count(), 0, "visit route must not render a second Begin your visit action");
+  await page.getByRole("button", { name: /Choose museum/ }).click();
   await page.getByRole("button", { name: /Musée du Louvre/ }).click();
   await page.getByRole("button", { name: "Capture" }).waitFor();
   await page.getByRole("button", { name: "Capture" }).click();

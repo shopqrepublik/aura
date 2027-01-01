@@ -74,7 +74,7 @@ async function runCase(browser, viewportName, viewport, consent, ctaName, select
   await context.close();
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] });
 try {
   for (const [viewportName, viewport] of viewports) {
     for (const consent of consentStates) {

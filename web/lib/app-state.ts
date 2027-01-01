@@ -133,9 +133,11 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   // Browser persistence is restored after hydration. Reading localStorage in
   // the state initializer made returning visits render different client HTML
   // from the server and caused a real React hydration recovery on /visit.
+  const visitTrackingRef = useRef({ resumed: false, scannerOpened: false });
   useEffect(() => {
     const stored = loadVisitState();
     if (!stored) return;
+    visitTrackingRef.current.resumed = isRecent(stored.lastActivityAt);
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -167,11 +169,16 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   // Resolved once here and reused for every recognize() call during this
   // visit, rather than re-checking geolocation per scan.
   const startVisit = useCallback(async (museumId?: string | null, museumName?: string | null, museumCity?: string | null) => {
+    const tracking = visitTrackingRef.current;
+    if (!tracking.scannerOpened) {
+      tracking.scannerOpened = true;
+      // Reloading the page opens the scanner again but continues the visit.
+      if (!tracking.resumed) track("visit_started", { museum_id: museumId || undefined }, { entry: true });
+      track("scan_opened", { museum_id: museumId || undefined, source: "visit_started" }, { entry: true });
+      trackGoogleEvent("camera_opened", { locale: state.locale, museum_slug: museumId || undefined, museum_city: museumCity || undefined, source_surface: "scanner" }, { entry: true });
+    }
     setState((s) => {
       if (s.visitStarted) return s;
-      track("visit_started", { museum_id: museumId || undefined });
-      track("scan_opened", { museum_id: museumId || undefined, source: "visit_started" });
-      trackGoogleEvent("camera_opened", { locale: s.locale, museum_slug: museumId || undefined, museum_city: museumCity || undefined, source_surface: "scanner" });
       const now = Date.now();
       return persistVisitState({
         ...s,
@@ -195,7 +202,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       return s;
     });
     goto("camera");
-  }, [goto]);
+  }, [goto, state.locale]);
 
   const setMuseumContext = useCallback((museumId: string, museumName?: string | null, museumCity?: string | null) => {
     museumContextRef.current = { id: museumId, name: museumName || null, city: museumCity || null };
@@ -212,7 +219,8 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       track("second_scan_started", { museum_id: state.museumId, seen_count: state.seen.length, recognition_attempt_id: recognitionAttemptId });
     }
     track("recognition_started", { museum_id: state.museumId, recognition_attempt_id: recognitionAttemptId });
-    trackGoogleEvent("scan_started", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, source_surface: "scanner" });
+    trackGoogleEvent("scan_started", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, source_surface: "scanner" }, { eventId: recognitionAttemptId });
+    let recognized = false;
     try {
       const result = await api.recognize(
         imageBase64,
@@ -252,7 +260,11 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         // failure message -- see UncatalogedSighting's doc comment above.
         const uncataloged = result.recognized_but_not_cataloged;
         if (uncataloged && (uncataloged.artist || uncataloged.title)) {
-          track("scan_failed", { reason: "uncataloged", recognition_attempt_id: recognitionAttemptId });
+          // A valid AI-only result is a successful recognition. The missing
+          // catalog record is reported separately by catalog_no_match.
+          recognized = true;
+          track("scan_success", { result_type: "uncataloged", museum_id: state.museumId, confidence: result.confidence, status: result.status, recognition_attempt_id: recognitionAttemptId });
+          trackGoogleEvent("artwork_recognized", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "ai_fallback", catalog_status: "uncataloged", source_surface: "scanner" }, { eventId: recognitionAttemptId });
           track("catalog_no_match", {
             museum_id: state.museumId,
             recognition_attempt_id: recognitionAttemptId,
@@ -279,12 +291,15 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
             confidence: result.confidence,
             ai_candidate: uncataloged,
           });
-          trackGoogleEvent("artwork_recognized", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "ai_fallback", catalog_status: "uncataloged", source_surface: "scanner" });
           return;
         }
-        track("scan_failed", { reason: result.status, recognition_attempt_id: recognitionAttemptId });
-        track("catalog_no_match", { museum_id: state.museumId, confidence: result.confidence, recognition_attempt_id: recognitionAttemptId });
-        trackGoogleEvent("recognition_failed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "other", catalog_status: "no_match", source_surface: "scanner" });
+        // The catalog matched but its record could not be loaded: technical,
+        // not an honest "no match".
+        const reason = result.status === "no_match" ? "no_match" : "artwork_unavailable";
+        track("scan_failed", { reason, recognition_attempt_id: recognitionAttemptId });
+        track("recognition_failed", { museum_id: state.museumId, reason, recognition_attempt_id: recognitionAttemptId });
+        if (reason === "no_match") track("catalog_no_match", { museum_id: state.museumId, confidence: result.confidence, recognition_attempt_id: recognitionAttemptId });
+        trackGoogleEvent("recognition_failed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "other", catalog_status: reason === "no_match" ? "no_match" : "error", source_surface: "scanner" }, { eventId: recognitionAttemptId });
         setState((s) => persistVisitState({ ...s, scanStatus: "not_identified", pendingRecognitionImageBase64: null, lastActivityAt: Date.now() }));
         return;
       }
@@ -298,7 +313,8 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       if (result.status === "needs_confirmation") {
         track("candidate_confirmed", { artwork_id: artwork.id, confidence: result.confidence, recognition_attempt_id: recognitionAttemptId });
       }
-      track("scan_success", { artwork_id: artwork.id, museum_id: state.museumId, confidence: result.confidence, status: result.status, recognition_attempt_id: recognitionAttemptId });
+      recognized = true;
+      track("scan_success", { result_type: "catalog", artwork_id: artwork.id, museum_id: state.museumId, confidence: result.confidence, status: result.status, recognition_attempt_id: recognitionAttemptId });
       track("catalog_match", {
         museum_id: state.museumId,
         artwork_id: artwork.id,
@@ -320,7 +336,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         artwork_id: artwork.id,
         recognition_attempt_id: recognitionAttemptId,
       });
-      trackGoogleEvent("artwork_recognized", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, artwork_id: artwork.id, recognition_mode: result.recognition_mode === "catalog" ? "catalog" : "other", catalog_status: "catalog", source_surface: "scanner" });
+      trackGoogleEvent("artwork_recognized", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, artwork_id: artwork.id, recognition_mode: result.recognition_mode === "catalog" ? "catalog" : "other", catalog_status: "catalog", source_surface: "scanner" }, { eventId: recognitionAttemptId });
 
       artwork = withCapturedScanFallbackImage(
         await attachIndicativeValueIfEligible(artwork, state.museumName, artwork.why?.en || artwork.editorialStatus),
@@ -342,11 +358,14 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         return persistVisitState(applyVisitGameUnlocks(next, s));
       });
     } catch (error) {
-      track("recognition_failed", { museum_id: state.museumId, recognition_attempt_id: recognitionAttemptId, reason: error instanceof Error ? error.message : "error" });
-      trackGoogleEvent("recognition_failed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "other", catalog_status: "error", source_surface: "scanner" });
       const networkError = isRecognitionNetworkError(error);
       const diagnosticId = error instanceof api.RecognitionHttpError ? error.recognitionRequestId : undefined;
-      track("scan_failed", { reason: networkError ? "network_error" : "error", recognition_attempt_id: recognitionAttemptId });
+      // A later display problem does not turn a recognized artwork into a failure.
+      if (!recognized) {
+        track("recognition_failed", { museum_id: state.museumId, recognition_attempt_id: recognitionAttemptId, reason: error instanceof Error ? error.message : "error" });
+        trackGoogleEvent("recognition_failed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "other", catalog_status: "error", source_surface: "scanner" }, { eventId: recognitionAttemptId });
+        track("scan_failed", { reason: networkError ? "network_error" : "error", recognition_attempt_id: recognitionAttemptId });
+      }
       setState((s) => persistVisitState({
         ...s,
         recognitionRequestId: diagnosticId || s.recognitionRequestId,
@@ -449,7 +468,8 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
     // are [state.visitId, goto], so a closed-over state.seen could be stale
     // by the time this actually runs.
     setState((s) => {
-      track("visit_completed", { works_count: s.seen.length });
+      // Finishing again after returning to the same visit is not a second visit.
+      if (!isRecent(s.completedAt)) track("visit_completed", { works_count: s.seen.length });
       track("finish_visit_clicked", { works_count: s.seen.length });
       track("recap_viewed", { works_count: s.seen.length });
       return persistVisitState({ ...s, completedAt: Date.now(), lastActivityAt: Date.now() });
@@ -462,6 +482,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
 
   const newVisit = useCallback(() => {
     clearVisitState();
+    visitTrackingRef.current = { resumed: false, scannerOpened: false };
     setState((s) => ({ ...initialState, locale: s.locale }));
   }, []);
 
@@ -599,6 +620,11 @@ interface StoredVisitState {
     uncatalogedAdded: string[];
   };
 }
+
+// Stored visits do not expire, so "the same visit" needs its own limit in
+// analytics: a visitor who comes back another day has started a new visit.
+const SAME_VISIT_MS = 30 * 60 * 1000;
+const isRecent = (at: number | null) => at != null && Date.now() - at < SAME_VISIT_MS;
 
 const VISIT_STORAGE_KEY = "elyio-current-visit-v2";
 

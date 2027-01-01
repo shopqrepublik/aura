@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useElyioApp, type AppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/useAuth";
-import { identify, track, trackSessionStartedOnce } from "@/lib/analytics";
+import { identify, track, trackOncePerSession, trackSessionStartedOnce } from "@/lib/analytics";
 import { useIsDesktop } from "@/lib/useIsDesktop";
 import { useMuseumDetection } from "@/lib/geolocation";
 import type { Locale } from "@/lib/types";
@@ -125,7 +125,7 @@ export default function ElyioApp({
   const isDesktop = useIsDesktop();
   const detection = useMuseumDetection({ enabled: directToScanner });
   const startingVisit = useRef(false);
-  const attributed = useRef(false);
+  const entryTracked = useRef(false);
 
   useEffect(() => {
     if (!window.history.state?.elyioScreen) {
@@ -154,20 +154,24 @@ export default function ElyioApp({
   }, [actions, detection.museum, detection.status, directToScanner, state.museumId, state.visitStarted]);
 
   useEffect(() => {
+    // Once per page load: restoring a stored visit changes the locale, which
+    // is not another app open.
+    if (entryTracked.current) return;
+    entryTracked.current = true;
     trackSessionStartedOnce({ locale: state.locale });
-    track("app_opened", { locale: state.locale, display_mode: window.matchMedia?.("(display-mode: standalone)")?.matches ? "standalone" : "browser" });
-  }, [state.locale]);
+    track("app_opened", { locale: state.locale, display_mode: window.matchMedia?.("(display-mode: standalone)")?.matches ? "standalone" : "browser" }, { entry: true });
 
-  useEffect(() => {
+    // `from` marks an entry through a site CTA. Where the visitor came from is
+    // resolved in lib/attribution.ts and added to every event.
     const query = new URLSearchParams(window.location.search);
-    if (query.get("from") !== "organic" || attributed.current) return;
-    attributed.current = true;
+    if (!query.get("from")) return;
     const landingPage = query.get("landing") || "unknown";
-    const museumSlugMatch = /^museum:(.+)$/.exec(landingPage);
-    const attribution: Record<string, string> = { traffic_source: "organic", landing_page: landingPage, landing_locale: query.get("locale") || state.locale };
-    if (museumSlugMatch) attribution.museum_slug = museumSlugMatch[1];
-    try { window.sessionStorage.setItem("elyio-organic-landing", JSON.stringify(attribution)); } catch { /* storage is optional */ }
-    track("seo_begin_visit", attribution);
+    const museumSlug = /^museum:(.+)$/.exec(landingPage)?.[1];
+    trackOncePerSession("seo_begin_visit", `elyio-begin-visit:${landingPage}`, {
+      landing_page: landingPage,
+      landing_locale: query.get("locale") || state.locale,
+      ...(museumSlug ? { museum_slug: museumSlug } : {}),
+    });
   }, [state.locale]);
 
   // Links every event fired after this point (visit_started onward, per
