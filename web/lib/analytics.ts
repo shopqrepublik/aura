@@ -22,6 +22,7 @@ import { BACKEND_URL } from "./api";
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
 export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+export const OPEN_PRIVACY_SETTINGS_EVENT = "elyio:open-privacy-settings";
 export const GA_CONSENT_KEY = "elyio-google-consent";
 let consentOverride: GoogleConsentChoice | undefined;
 

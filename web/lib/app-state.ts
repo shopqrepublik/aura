@@ -5,7 +5,8 @@ import * as api from "./api";
 import { getArtwork } from "./artworks";
 import { getAnonymousId, getSessionId, track, trackGoogleEvent } from "./analytics";
 import { isRecognitionNetworkError } from "./recognitionErrors";
-import { buildGeneratedEnrichment, generatedValueReveal, type GeneratedEnrichment } from "./generated-enrichment";
+import { loadArtworkStory, type ArtworkStory } from "./artwork-story";
+import { buildGeneratedEnrichment, generatedValueReveal, storyForLocale, withStory, type GeneratedEnrichment } from "./generated-enrichment";
 import { attachIndicativeValueIfEligible, fetchIndicativeValueReveal } from "./indicative-value";
 import { buildVisitGame } from "./visit-game";
 import type { Artwork, ArtworkImageSourceType, Locale, Mode, ValueReveal } from "./types";
@@ -259,10 +260,13 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
             confidence: result.confidence,
             ai_candidate: uncataloged,
           });
-          const sighting = await enrichUncatalogedSightingValue(
-            buildUncatalogedSighting(uncataloged, result.vision, result.confidence, imageBase64),
-            state.museumName
-          );
+          const identified = buildUncatalogedSighting(uncataloged, result.vision, result.confidence, imageBase64);
+          // Start writing the story while the value is being estimated; the
+          // card joins this same request when it opens.
+          if (!storyForLocale(identified.enrichment, state.locale)) {
+            loadArtworkStory(identified.enrichment, state.locale).catch(() => {});
+          }
+          const sighting = await enrichUncatalogedSightingValue(identified, state.museumName);
           setState((s) => persistVisitState(applyVisitGameUnlocks({
             ...recordUncatalogedDiscovery(s, sighting, s.locale),
             uncatalogedSighting: sighting,
@@ -358,6 +362,17 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       }));
     }
   }, [state.catalogArtworks, state.locale, state.mode, state.museumCity, state.museumId, state.museumName, state.seen.length]);
+
+  const attachStory = useCallback((sightingId: string, locale: Locale, story: ArtworkStory) => {
+    setState((s) => {
+      if (s.uncatalogedSighting?.id !== sightingId) return s;
+      const sighting = { ...s.uncatalogedSighting, enrichment: withStory(s.uncatalogedSighting.enrichment, locale, story) };
+      const catalogArtworks = s.catalogArtworks[sightingId]
+        ? { ...s.catalogArtworks, [sightingId]: uncatalogedArtworkForVisit(sighting, locale) }
+        : s.catalogArtworks;
+      return persistVisitState({ ...s, uncatalogedSighting: sighting, catalogArtworks });
+    });
+  }, []);
 
   const addToVisit = useCallback(() => {
     setState((s) => {
@@ -489,6 +504,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       startVisit,
       setMuseumContext,
       recognizeFrame,
+      attachStory,
       addToVisit,
       addUncatalogedToVisit,
       toggleFavorite,
@@ -729,12 +745,14 @@ function localizedSame(value: string): Record<Locale, string> {
   return { en: value, fr: value, "zh-Hans": value };
 }
 
+const EMPTY_STORY: ArtworkStory[Mode] = { hook: "", whyItMatters: "", lookCloser: "", deeperContext: "" };
+
 function uncatalogedArtworkForVisit(sighting: UncatalogedSighting, locale: Locale): Artwork {
   const title = sighting.enrichment.displayTitle || sighting.title || "Recognized artwork";
   const artist = sighting.enrichment.displayArtist || sighting.artist || null;
-  const normal = sighting.enrichment.content[locale]?.normal || sighting.enrichment.content.en.normal;
-  const simple = sighting.enrichment.content[locale]?.simple || sighting.enrichment.content.en.simple;
-  const kids = sighting.enrichment.content[locale]?.kids || sighting.enrichment.content.en.kids;
+  // Empty until the story arrives; attachStory() then rebuilds this record.
+  const story = storyForLocale(sighting.enrichment, locale);
+  const { normal, simple, kids } = story || { normal: EMPTY_STORY, simple: EMPTY_STORY, kids: EMPTY_STORY };
   const imageUrl = sighting.imageUrl || uncatalogedPlaceholderImage();
   const imageSourceType: ArtworkImageSourceType = sighting.imageUrl ? "VISITOR_CAPTURE" : "PLACEHOLDER";
   return {
@@ -776,7 +794,7 @@ async function enrichUncatalogedSightingValue(sighting: UncatalogedSighting, mus
     objectType: sighting.objectType || sighting.enrichment.objectType,
     museum: museumName || undefined,
     movement: sighting.enrichment.movementOrPeriod,
-    collectionImportance: sighting.enrichment.content.en.normal.whyItMatters,
+    collectionImportance: sighting.enrichment.content.en?.normal.whyItMatters,
     existingMarketContext: context && context.confidence !== "NONE"
       ? {
           amountMillions: context.amountMillions,

@@ -433,6 +433,10 @@ const NEW_STRINGS: Record<string, LocalizedText> = {
     fr: "Aucun contexte de marché vérifié n'est affiché pour cette œuvre.",
     "zh-Hans": "此作品暂无经过核验的市场背景。",
   },
+  story_loading: { en: "Writing the story of this work…", fr: "Nous préparons l'histoire de cette œuvre…", "zh-Hans": "正在为你准备这件作品的故事……" },
+  story_failed: { en: "We recognized the work, but its story didn't load.", fr: "L'œuvre est reconnue, mais son histoire n'a pas pu être chargée.", "zh-Hans": "已识别出这件作品，但故事未能加载。" },
+  story_retry: { en: "Load the story again", fr: "Recharger l'histoire", "zh-Hans": "重新加载故事" },
+  story_try_this: { en: "Try this", fr: "À toi de jouer", "zh-Hans": "试一试" },
   uncataloged_unknown_artist: { en: "Unknown artist", fr: "Artiste inconnu", "zh-Hans": "未知艺术家" },
   uncataloged_unknown_title: { en: "Unidentified work", fr: "Œuvre non identifiée", "zh-Hans": "未识别的作品" },
 };

@@ -43,5 +43,22 @@ for (const required of ["titian_mirror", "van_gogh_self_portrait", "antonello_ec
   }
 }
 
+// 2027-01: every work outside three hand-written ones got sentences that fit
+// any artwork, with raw photo descriptions pasted in ("Start with A laptop
+// screen displays..."). Text must come from the story service or not at all.
+for (const template of ["worth slowing down for", "looking game built into it", "Start with ${", "Mission: find ${", "buildGeneric"]) {
+  if (enrichment.includes(template)) {
+    console.error(`[generated-enrichment-regression] Template copy is back: ${template}`);
+    failed = true;
+  }
+}
+const card = fs.readFileSync(path.join(root, "components/screens/UncatalogedCardScreen.tsx"), "utf8");
+for (const required of ["loadArtworkStory", "story_failed", "story_retry"]) {
+  if (!card.includes(required)) {
+    console.error(`[generated-enrichment-regression] Result card must load a story and offer a retry: ${required}`);
+    failed = true;
+  }
+}
+
 if (failed) process.exit(1);
 console.log("[generated-enrichment-regression] PASS");

@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Heart } from "lucide-react";
 import SegmentControl from "@/components/ui/SegmentControl";
 import ProvenanceReveal from "@/components/ui/ProvenanceReveal";
 import { tt } from "@/lib/i18n";
-import { generatedValueReveal, quietNoTrustedContext } from "@/lib/generated-enrichment";
+import PrivacySettingsLink from "@/components/ui/PrivacySettingsLink";
+import { loadArtworkStory, type ArtworkStory } from "@/lib/artwork-story";
+import { generatedValueReveal, quietNoTrustedContext, storyForLocale } from "@/lib/generated-enrichment";
 import type { AppState } from "@/lib/app-state";
-import type { Mode } from "@/lib/types";
+import type { Locale, Mode } from "@/lib/types";
 import { trackGoogleEvent } from "@/lib/analytics";
 
 const viewedStoryKeys = new Set<string>();
@@ -19,6 +21,7 @@ export default function UncatalogedCardScreen({
   onAddToVisit,
   onToggleFavorite,
   onGoProgress,
+  onStoryLoaded,
 }: {
   state: AppState;
   onBack: () => void;
@@ -26,6 +29,7 @@ export default function UncatalogedCardScreen({
   onAddToVisit: () => void;
   onToggleFavorite: () => void;
   onGoProgress: () => void;
+  onStoryLoaded: (sightingId: string, locale: Locale, story: ArtworkStory) => void;
 }) {
   const sighting = state.uncatalogedSighting;
   useEffect(() => {
@@ -35,11 +39,26 @@ export default function UncatalogedCardScreen({
     viewedStoryKeys.add(storyKey);
     trackGoogleEvent("story_viewed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "ai_fallback", catalog_status: "uncataloged", source_surface: "scanner" });
   }, [sighting, state.cardOpenedAt, state.locale, state.museumCity, state.museumId]);
-  if (!sighting) return null;
 
-  const enrichment = sighting.enrichment;
-  const localeContent = enrichment.content[state.locale] || enrichment.content.en;
-  const content = localeContent[state.mode] || localeContent.normal;
+  const enrichment = sighting?.enrichment;
+  const sightingId = sighting?.id;
+  const story = enrichment ? storyForLocale(enrichment, state.locale) : null;
+  const [attempt, setAttempt] = useState(0);
+  const requestKey = `${sightingId}:${state.locale}:${attempt}`;
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const storyMissing = !story;
+  useEffect(() => {
+    if (!enrichment || !sightingId || !storyMissing) return;
+    let cancelled = false;
+    loadArtworkStory(enrichment, state.locale)
+      .then((loaded) => { if (!cancelled) onStoryLoaded(sightingId, state.locale, loaded); })
+      .catch(() => { if (!cancelled) setFailedKey(requestKey); });
+    return () => { cancelled = true; };
+  }, [enrichment, onStoryLoaded, requestKey, sightingId, state.locale, storyMissing]);
+  if (!sighting || !enrichment) return null;
+
+  const content = story ? story[state.mode] || story.normal : null;
+  const storyFailed = !content && failedKey === requestKey;
   const artist = enrichment.displayArtist || sighting.artist || tt("uncataloged_unknown_artist", state.locale);
   const title = enrichment.displayTitle || sighting.title || tt("uncataloged_unknown_title", state.locale);
   const isAdded = state.uncatalogedAdded.has(sighting.id);
@@ -102,7 +121,16 @@ export default function UncatalogedCardScreen({
 
         {metaLine && <p className="mt-2 text-[13px] leading-[18px] text-[#68665f]">{metaLine}</p>}
 
-        <p className="mt-5 text-[19px] leading-[25px] text-[#24231F] font-medium tracking-[-0.01em]">{content.hook}</p>
+        {content && <p className="mt-5 text-[19px] leading-[25px] text-[#24231F] font-medium tracking-[-0.01em]">{content.hook}</p>}
+        {!content && !storyFailed && <StorySkeleton label={tt("story_loading", state.locale)} />}
+        {storyFailed && (
+          <div role="alert" className="mt-5 rounded-[16px] bg-[rgba(140,106,76,0.10)] px-4 py-3.5">
+            <p className="text-[15px] leading-[21px] text-[#3E3A34]">{tt("story_failed", state.locale)}</p>
+            <button type="button" onClick={() => setAttempt((n) => n + 1)} className="mt-2 text-[14px] font-semibold text-[#181714] underline underline-offset-4">
+              {tt("story_retry", state.locale)}
+            </button>
+          </div>
+        )}
 
         {valueReveal ? (
           <div>
@@ -122,6 +150,7 @@ export default function UncatalogedCardScreen({
           <p className="mt-4 text-[12px] leading-[17px] text-[#77736d]">{quietNoTrustedContext(state.locale)}</p>
         )}
 
+        {content && <>
         <Section label={tt("why_it_matters_label", state.locale)}>
           {content.whyItMatters}
         </Section>
@@ -137,8 +166,12 @@ export default function UncatalogedCardScreen({
         </div>
 
         <Section label={state.locale === "fr" ? "Contexte" : state.locale === "zh-Hans" ? "背景" : "Context"}>
-          {state.mode === "kids" && content.funFactOrMission ? content.funFactOrMission : content.deeperContext}
+          {content.deeperContext}
         </Section>
+        {state.mode === "kids" && content.funFactOrMission && (
+          <Section label={tt("story_try_this", state.locale)}>{content.funFactOrMission}</Section>
+        )}
+        </>}
 
         <div className="mt-6 space-y-3">
           <button
@@ -162,7 +195,20 @@ export default function UncatalogedCardScreen({
           >
             {tt("view_visit_progress", state.locale)}
           </button>
+          <PrivacySettingsLink locale={state.locale} />
         </div>
+      </div>
+    </div>
+  );
+}
+
+function StorySkeleton({ label }: { label: string }) {
+  return (
+    <div className="mt-5" role="status">
+      <p className="text-[14px] leading-[20px] text-[#68665f]">{label}</p>
+      <div aria-hidden className="mt-3 space-y-2.5 animate-pulse motion-reduce:animate-none">
+        <div className="h-4 w-full rounded bg-[rgba(24,23,20,0.08)]" />
+        <div className="h-4 w-4/5 rounded bg-[rgba(24,23,20,0.08)]" />
       </div>
     </div>
   );

@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   GA_CONSENT_KEY,
   GA_MEASUREMENT_ID,
+  OPEN_PRIVACY_SETTINGS_EVENT,
   setAnalyticsConsent,
   trackGoogleEvent,
   type GoogleConsentChoice,
@@ -109,6 +111,13 @@ function trackBeginVisit(target: HTMLElement) {
 export default function GoogleAnalytics() {
   const enabled = process.env.NODE_ENV === "production" && Boolean(GA_MEASUREMENT_ID);
   const [choice, setChoice] = useState<GoogleConsentChoice | null | undefined>(undefined);
+  const pathname = usePathname();
+
+  useEffect(() => {
+    const reopen = () => setChoice(null);
+    window.addEventListener(OPEN_PRIVACY_SETTINGS_EVENT, reopen);
+    return () => window.removeEventListener(OPEN_PRIVACY_SETTINGS_EVENT, reopen);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -181,6 +190,8 @@ export default function GoogleAnalytics() {
   // crashing the Next.js static build with "window is not defined".
   if (choice === undefined) return null;
   if (choice !== null) {
+    // The app shows PrivacySettingsLink in its own screens instead.
+    if (pathname === "/visit") return null;
     const settingsLabel = localeFromPath() === "fr" ? "Paramètres de confidentialité" : localeFromPath() === "zh-hans" ? "隐私与分析设置" : "Privacy / Analytics settings";
     return <button type="button" className="fixed bottom-3 right-3 z-50 rounded-full bg-black/70 px-3 py-2 text-xs text-white shadow" onClick={() => setChoice(null)}>{settingsLabel}</button>;
   }

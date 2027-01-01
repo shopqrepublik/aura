@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowLeft, Download, Heart, Share2, Trophy } from "lucide-react";
+import PrivacySettingsLink from "@/components/ui/PrivacySettingsLink";
 import { artworkArtistDisplayName } from "@/lib/artist-display";
 import { resolveTitle } from "@/lib/artworks";
 import { tt } from "@/lib/i18n";
@@ -278,6 +279,7 @@ export default function RecapScreen({
             <button type="button" onClick={onNewVisit} className="w-full text-center text-[13px] font-semibold pt-1 text-[#C8BFAF]">
               {tt("new_visit", state.locale)}
             </button>
+            <PrivacySettingsLink locale={state.locale} className="text-[#8A8172]" />
             <p className="text-[11px] text-center pt-2 text-[#8A8172]">Point. Discover. Understand. · elyio.co</p>
           </div>
         </div>

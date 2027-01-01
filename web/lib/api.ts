@@ -344,6 +344,44 @@ export async function getIndicativeValue(input: IndicativeValueRequest): Promise
   return res.json();
 }
 
+export interface ArtworkStoryModeResponse {
+  hook: string;
+  why_it_matters: string;
+  look_closer: string;
+  deeper_context: string;
+  try_this?: string | null;
+}
+
+export interface ArtworkStoryResponse {
+  version: string;
+  locale: string;
+  normal: ArtworkStoryModeResponse;
+  simple: ArtworkStoryModeResponse;
+  kids: ArtworkStoryModeResponse;
+}
+
+export async function getArtworkStory(
+  input: { artist: string | null; title: string; date: string | null; objectType: string | null; subject: string | null; observations: string[] },
+  locale: string
+): Promise<ArtworkStoryResponse> {
+  const clip = (value: string | null, max: number) => value ? value.slice(0, max) : null;
+  const res = await fetchWithTimeout(`${BACKEND_URL}/v1/artwork-story`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      artist: clip(input.artist, 200),
+      title: input.title.slice(0, 300),
+      date: clip(input.date, 200),
+      object_type: clip(input.objectType, 100),
+      subject: clip(input.subject, 400),
+      observations: input.observations.slice(0, 12).map((item) => item.slice(0, 400)),
+      locale,
+    }),
+  }, 60000);
+  if (!res.ok) throw new Error(`/v1/artwork-story failed: ${res.status}`);
+  return res.json();
+}
+
 export async function getArtworkDetail(artworkId: string, locale: string, mode: string): Promise<CatalogArtworkResponse> {
   const raw = await getJSON<CatalogArtworkResponse>(
     `/v1/artworks/${encodeURIComponent(artworkId)}?locale=${encodeURIComponent(locale)}&mode=${encodeURIComponent(mode)}`

@@ -393,11 +393,12 @@ function indicativeSupportingText(reason: string, locale: Locale, mode: Mode): s
     if (locale === "zh-Hans") return "用于理解市场量级的假设估计。";
     return "A hypothetical market estimate to show scale.";
   }
-  return reason || (locale === "fr"
-    ? "Estimation hypothétique fondée sur l'artiste, la période, le médium et le contexte de marché fourni."
+  // The backend writes this sentence in English only.
+  return (locale === "en" && reason) || (locale === "fr"
+    ? "Estimation hypothétique fondée sur l'artiste, la période, la technique et le marché de l'art."
     : locale === "zh-Hans"
-      ? "基于艺术家、时期、媒材和已提供市场背景的假设估计。"
-      : "A hypothetical market estimate based on artist, period, medium, significance, and supplied market context.");
+      ? "基于艺术家、时期、媒材和艺术市场的假设估计。"
+      : "A hypothetical market estimate based on artist, period, medium and the art market.");
 }
 
 function indicativeDisclaimer(locale: Locale): string {

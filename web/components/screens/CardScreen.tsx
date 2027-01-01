@@ -6,6 +6,7 @@ import SegmentControl from "@/components/ui/SegmentControl";
 import ArtworkIdentity from "@/components/ui/ArtworkIdentity";
 import ProvenanceReveal from "@/components/ui/ProvenanceReveal";
 import ViewingNote from "@/components/ui/ViewingNote";
+import PrivacySettingsLink from "@/components/ui/PrivacySettingsLink";
 import ListenButton from "@/components/ui/ListenButton";
 import { resolveCardText, resolveTitle, isExcludedInKids } from "@/lib/artworks";
 import { getArtworkValueReveal } from "@/lib/valueReveal";
@@ -241,6 +242,7 @@ export default function CardScreen({
           >
             {tt("view_visit_progress", state.locale)}
           </button>
+          {trackingEnabled && <PrivacySettingsLink locale={state.locale} />}
         </div>
       </div>
     </div>

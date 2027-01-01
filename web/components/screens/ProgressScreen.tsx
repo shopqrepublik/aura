@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Heart, ScanLine, Trophy } from "lucide-react";
+import PrivacySettingsLink from "@/components/ui/PrivacySettingsLink";
 import { artworkArtistDisplayName } from "@/lib/artist-display";
 import { resolveTitle } from "@/lib/artworks";
 import { tt } from "@/lib/i18n";
@@ -192,6 +193,7 @@ export default function ProgressScreen({
             </div>
           )}
         </section>
+        <div className="mt-5"><PrivacySettingsLink locale={state.locale} /></div>
       </div>
 
       <div className="sticky bottom-0 left-0 right-0 p-3 pb-[max(28px,env(safe-area-inset-bottom))] space-y-3 bg-gradient-to-t from-[#F7F3EC] via-[#F7F3EC]/92 to-transparent">

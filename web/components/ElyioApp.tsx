@@ -76,6 +76,7 @@ function AppScreens({
           onAddToVisit={actions.addUncatalogedToVisit}
           onToggleFavorite={actions.toggleUncatalogedFavorite}
           onGoProgress={() => actions.goto("progress")}
+          onStoryLoaded={actions.attachStory}
         />
       )}
       {state.screen === "progress" && (
@@ -220,7 +221,8 @@ export default function ElyioApp({
               frame). One CameraScreen instance now survives that
               transition untouched. */}
           {screens}
-          {directToScanner && state.visitStarted && !state.museumId && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museum.id, museum.name, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
+          {/* Camera only: on the card it covered the text and the back button. */}
+          {directToScanner && state.screen === "camera" && state.visitStarted && !state.museumId && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museum.id, museum.name, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
         </div>
       </div>
     </main>

@@ -31,12 +31,24 @@ export interface GeneratedEnrichment {
   displayDate: string | null;
   objectType: string | null;
   movementOrPeriod: string | null;
-  content: Record<Locale, Record<Mode, GeneratedModeContent>>;
+  // Reviewed text for a few known works, or a story loaded for this exact work
+  // (lib/artwork-story.ts). A missing locale means "not loaded yet".
+  content: Partial<Record<Locale, Record<Mode, GeneratedModeContent>>>;
+  storyInput: StoryInput;
   valueContextStatus: GeneratedValueStatus;
   artistMarketContext: ArtistMarketContext | null;
   confidence: number;
   factualBasis: string[];
   generatedAt: string;
+}
+
+export interface StoryInput {
+  artist: string | null;
+  title: string;
+  date: string | null;
+  objectType: string | null;
+  subject: string | null;
+  observations: string[];
 }
 
 export interface GeneratedEnrichmentInput {
@@ -48,8 +60,8 @@ export interface GeneratedEnrichmentInput {
   confidence?: number | null;
 }
 
-const VERSION = "generated-artwork-enrichment-v2";
-const CACHE_PREFIX = "elyio.generatedArtworkEnrichment.v2:";
+const VERSION = "generated-artwork-enrichment-v3";
+const CACHE_PREFIX = "elyio.generatedArtworkEnrichment.v3:";
 
 const FORBIDDEN_VISITOR_TERMS = [
   "elyio has not reviewed",
@@ -178,15 +190,6 @@ export function buildGeneratedEnrichment(input: GeneratedEnrichmentInput): Gener
   const context = getArtistMarketContext(artist);
   const baseKind = classifyArtwork(artist, title, objectType, subject);
 
-  let content = buildLocalizedContent(baseKind, {
-    artist,
-    title,
-    date,
-    objectType,
-    subject,
-    visualFeatures,
-  });
-
   const enrichment: GeneratedEnrichment = {
     version: VERSION,
     displayArtist: artist,
@@ -194,7 +197,8 @@ export function buildGeneratedEnrichment(input: GeneratedEnrichmentInput): Gener
     displayDate: date,
     objectType,
     movementOrPeriod: inferMovementOrPeriod(artist, date),
-    content,
+    content: buildReviewedContent(baseKind),
+    storyInput: { artist, title, date, objectType, subject, observations: visualFeatures.slice(0, 12) },
     valueContextStatus: context && context.confidence !== "NONE" ? "ARTIST_MARKET_CONTEXT" : "NO_TRUSTED_CONTEXT",
     artistMarketContext: context && context.confidence !== "NONE" ? context : null,
     confidence: clampConfidence(input.confidence),
@@ -210,21 +214,23 @@ export function buildGeneratedEnrichment(input: GeneratedEnrichmentInput): Gener
   };
 
   if (!validateGeneratedEnrichment(enrichment)) {
-    content = buildLocalizedContent("factual_minimum", {
-      artist,
-      title,
-      date,
-      objectType,
-      subject,
-      visualFeatures,
-    });
-    enrichment.content = content;
+    enrichment.content = {};
     enrichment.valueContextStatus = "NO_TRUSTED_CONTEXT";
     enrichment.artistMarketContext = null;
   }
 
   setCachedGeneratedEnrichment(cacheKey, enrichment);
   return enrichment;
+}
+
+/** The loaded text for a locale; visits saved by older releases hold templates. */
+export function storyForLocale(enrichment: GeneratedEnrichment, locale: Locale): Record<Mode, GeneratedModeContent> | null {
+  return enrichment.version === VERSION ? enrichment.content[locale] || null : null;
+}
+
+export function withStory(enrichment: GeneratedEnrichment, locale: Locale, story: Record<Mode, GeneratedModeContent>): GeneratedEnrichment {
+  const loaded = enrichment.version === VERSION ? enrichment.content : {};
+  return { ...enrichment, version: VERSION, content: { ...loaded, [locale]: story } };
 }
 
 export function generatedValueReveal(enrichment: GeneratedEnrichment, locale: Locale): ValueReveal | null {
@@ -260,8 +266,8 @@ export function validateGeneratedEnrichment(enrichment: GeneratedEnrichment): bo
   if (!enrichment.displayTitle.trim()) return false;
   const texts: string[] = [];
   for (const locale of Object.keys(enrichment.content) as Locale[]) {
-    for (const mode of Object.keys(enrichment.content[locale]) as Mode[]) {
-      const item = enrichment.content[locale][mode];
+    for (const mode of Object.keys(enrichment.content[locale]!) as Mode[]) {
+      const item = enrichment.content[locale]![mode];
       texts.push(item.hook, item.whyItMatters, item.lookCloser, item.deeperContext, item.funFactOrMission || "");
     }
   }
@@ -276,26 +282,14 @@ export function containsForbiddenVisitorTerm(value: string): boolean {
   return FORBIDDEN_VISITOR_TERMS.some((term) => lowered.includes(term));
 }
 
-function buildLocalizedContent(
-  kind: string,
-  data: {
-    artist: string | null;
-    title: string;
-    date: string | null;
-    objectType: string | null;
-    subject: string | null;
-    visualFeatures: string[];
-  }
-): Record<Locale, Record<Mode, GeneratedModeContent>> {
-  const builders: Record<Locale, () => Record<Mode, GeneratedModeContent>> = {
-    en: () => buildEnglishContent(kind, data),
-    fr: () => buildFrenchContent(kind, data),
-    "zh-Hans": () => buildChineseContent(kind, data),
-  };
-  return { en: builders.en(), fr: builders.fr(), "zh-Hans": builders["zh-Hans"]() };
+function buildReviewedContent(kind: string): GeneratedEnrichment["content"] {
+  const en = buildEnglishContent(kind);
+  const fr = buildFrenchContent(kind);
+  const zh = buildChineseContent(kind);
+  return en && fr && zh ? { en, fr, "zh-Hans": zh } : {};
 }
 
-function buildEnglishContent(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
+function buildEnglishContent(kind: string): Record<Mode, GeneratedModeContent> | null {
   if (kind === "titian_mirror") {
     return {
       normal: {
@@ -365,10 +359,10 @@ function buildEnglishContent(kind: string, data: Parameters<typeof buildLocalize
       },
     };
   }
-  return buildGenericEnglish(kind, data);
+  return null;
 }
 
-function buildFrenchContent(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
+function buildFrenchContent(kind: string): Record<Mode, GeneratedModeContent> | null {
   if (kind === "titian_mirror") {
     return {
       normal: {
@@ -438,10 +432,10 @@ function buildFrenchContent(kind: string, data: Parameters<typeof buildLocalized
       },
     };
   }
-  return buildGenericFrench(kind, data);
+  return null;
 }
 
-function buildChineseContent(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
+function buildChineseContent(kind: string): Record<Mode, GeneratedModeContent> | null {
   if (kind === "titian_mirror") {
     return {
       normal: {
@@ -511,93 +505,7 @@ function buildChineseContent(kind: string, data: Parameters<typeof buildLocalize
       },
     };
   }
-  return buildGenericChinese(kind, data);
-}
-
-function buildGenericEnglish(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
-  const artist = data.artist || "the maker";
-  const title = data.title;
-  const clue = data.visualFeatures[0] || data.subject || data.objectType || "the main form";
-  const contrast = data.visualFeatures[1] || data.objectType || "the surrounding details";
-  const isPortrait = kind === "portrait" || /portrait|self-portrait/i.test(title);
-  const isSculpture = kind === "sculpture";
-  return {
-    normal: {
-      hook: isPortrait ? "A portrait is never only a face; it is a carefully built encounter." : isSculpture ? "Start with the object as a body in space, not just a thing on display." : `${title} is worth slowing down for because its details do more than decorate.`,
-      whyItMatters: isPortrait ? `${artist} uses pose, gaze, and surface to control how close the sitter feels. That tension between likeness and presence is what makes the image hold attention.` : isSculpture ? `The work asks you to read shape, weight, and surface with your body as much as with your eyes. Its impact depends on how it occupies space.` : `The work matters because it carries information in visible choices: subject, material, scale, and the way attention is directed across the surface.`,
-      lookCloser: `Start with ${clue}. Then compare it with ${contrast}; the difference tells you where the artist or maker wants your eye to move.`,
-      deeperContext: data.date ? `The date or period, ${data.date}, helps place this work in a larger artistic and historical moment without reducing it to a label.` : "Use the visible evidence first: form, material, subject, and the strongest detail in front of you.",
-    },
-    simple: {
-      hook: isPortrait ? "This is about more than a face." : "Start with one strong detail.",
-      whyItMatters: isPortrait ? "The pose and the gaze are arranged to make you feel close to the person." : "The work matters because its materials and details guide how you look at it.",
-      lookCloser: `Find ${clue}. Then look for ${contrast}.`,
-      deeperContext: data.date ? `It belongs to ${data.date}, which gives it historical context.` : "Look for the strongest visible clue before reading more.",
-    },
-    kids: {
-      hook: isPortrait ? "This artwork is trying to meet your eyes." : "This object has a looking game built into it.",
-      whyItMatters: "Artists and makers hide important clues in details you can actually find.",
-      lookCloser: `Mission: find ${clue}. Now find a second detail that feels very different from it.`,
-      deeperContext: "Museums are full of clues. The more carefully you look, the more the object changes.",
-      funFactOrMission: "Try stepping back for three seconds, then move closer. What changes first?",
-    },
-  };
-}
-
-function buildGenericFrench(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
-  const clue = data.visualFeatures[0] || data.subject || data.objectType || "la forme principale";
-  const contrast = data.visualFeatures[1] || data.objectType || "les détails autour";
-  const isPortrait = kind === "portrait" || /portrait|autoportrait/i.test(data.title);
-  const isSculpture = kind === "sculpture";
-  return {
-    normal: {
-      hook: isPortrait ? "Un portrait n'est jamais seulement un visage : c'est une rencontre construite." : isSculpture ? "Regardez d'abord l'œuvre comme un corps dans l'espace." : "Cette œuvre vaut qu'on ralentisse : ses détails ne sont pas seulement décoratifs.",
-      whyItMatters: isPortrait ? "La pose, le regard et la surface règlent la distance entre vous et la personne représentée." : isSculpture ? "L'œuvre se lit avec le corps autant qu'avec les yeux : forme, poids et surface comptent ensemble." : "Elle compte parce que ses choix visibles - sujet, matière, échelle, direction du regard - portent le sens.",
-      lookCloser: `Commencez par ${clue}. Comparez-le ensuite avec ${contrast} : l'écart montre où votre regard est guidé.`,
-      deeperContext: data.date ? `La période, ${data.date}, replace l'œuvre dans une histoire plus large sans la réduire à une étiquette.` : "Commencez par les preuves visibles : forme, matière, sujet et détail dominant.",
-    },
-    simple: {
-      hook: isPortrait ? "Ce n'est pas seulement un visage." : "Commencez par un détail fort.",
-      whyItMatters: isPortrait ? "La pose et le regard créent une présence." : "L'œuvre compte parce que ses matières et ses détails guident votre regard.",
-      lookCloser: `Trouvez ${clue}. Puis cherchez ${contrast}.`,
-      deeperContext: data.date ? `Elle appartient à ${data.date}, ce qui donne un contexte historique.` : "Cherchez d'abord l'indice visible le plus fort.",
-    },
-    kids: {
-      hook: isPortrait ? "Cette œuvre essaie de croiser ton regard." : "Cet objet cache un jeu d'observation.",
-      whyItMatters: "Les artistes et les artisans cachent souvent les indices importants dans les détails.",
-      lookCloser: `Mission : trouve ${clue}. Puis trouve un deuxième détail très différent.`,
-      deeperContext: "Dans un musée, les objets changent quand on les regarde vraiment.",
-      funFactOrMission: "Recule pendant trois secondes, puis rapproche-toi. Qu'est-ce qui change en premier ?",
-    },
-  };
-}
-
-function buildGenericChinese(kind: string, data: Parameters<typeof buildLocalizedContent>[1]): Record<Mode, GeneratedModeContent> {
-  const clue = data.visualFeatures[0] || data.subject || data.objectType || "主要形状";
-  const contrast = data.visualFeatures[1] || data.objectType || "周围的细节";
-  const isPortrait = kind === "portrait" || /portrait|self-portrait|肖像|自画像/i.test(data.title);
-  const isSculpture = kind === "sculpture";
-  return {
-    normal: {
-      hook: isPortrait ? "肖像从来不只是脸，而是一场被安排好的相遇。" : isSculpture ? "先把它当作占据空间的身体来看，而不是展柜里的物件。" : "这件作品值得你慢下来，因为细节不只是装饰。",
-      whyItMatters: isPortrait ? "姿势、目光和表面处理决定了人物离你有多近。" : isSculpture ? "它需要你用眼睛和身体一起读：形状、重量、表面同时起作用。" : "它的重要性来自可见的选择：题材、材料、尺度，以及视线被引导的方式。",
-      lookCloser: `先看${clue}。再把它和${contrast}比较；差异会告诉你目光该往哪里走。`,
-      deeperContext: data.date ? `“${data.date}”这个时期信息帮助你把它放回更大的历史背景。` : "先看可见证据：形状、材料、题材和最突出的细节。",
-    },
-    simple: {
-      hook: isPortrait ? "这不只是一个脸。" : "先找一个最强的细节。",
-      whyItMatters: isPortrait ? "姿势和目光让人物显得有存在感。" : "材料和细节会引导你怎么看它。",
-      lookCloser: `找到${clue}，再找${contrast}。`,
-      deeperContext: data.date ? `它属于${data.date}，这给它历史背景。` : "先找最明显的视觉线索。",
-    },
-    kids: {
-      hook: isPortrait ? "这件作品好像想和你对视。" : "这个物件里藏着一个观察游戏。",
-      whyItMatters: "艺术家和工匠常把重要线索藏在细节里。",
-      lookCloser: `任务：找到${clue}，再找一个和它很不一样的细节。`,
-      deeperContext: "在博物馆里，认真看一会儿，物件就会变得不一样。",
-      funFactOrMission: "退后三秒，再靠近。最先变化的是什么？",
-    },
-  };
+  return null;
 }
 
 function classifyArtwork(artist: string | null, title: string, objectType: string | null, subject: string | null): string {
@@ -605,10 +513,7 @@ function classifyArtwork(artist: string | null, title: string, objectType: strin
   if (/titian|tiziano|titien/.test(haystack) && /woman|mirror|miroir|toilette/.test(haystack)) return "titian_mirror";
   if (/van gogh/.test(haystack) && /self portrait|self-portrait|autoportrait/.test(haystack)) return "van_gogh_self_portrait";
   if (/antonello/.test(haystack) && /ecce homo|christ/.test(haystack)) return "antonello_ecce_homo";
-  if (/sculpture|statue|marble|bronze/.test(haystack)) return "sculpture";
-  if (/portrait|self portrait|self-portrait|autoportrait/.test(haystack)) return "portrait";
-  if (/painting|oil|canvas|panel|tableau|peinture/.test(haystack)) return "painting";
-  return "factual_minimum";
+  return "other";
 }
 
 export function getArtistMarketContext(artist: string | null): ArtistMarketContext | null {
