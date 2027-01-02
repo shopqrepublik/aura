@@ -109,7 +109,8 @@ async function open({ consent, ads, mobile = true, referer, acquisitionStatus = 
       const csp = await page.evaluate(() => window.__csp);
       deepEqual(csp, [], "no CSP violation");
       deepEqual(log.errors, [], "no page error");
-      if (!withPixels || ads !== "granted") deepEqual(log.ads, [], "no advertising request without Pixel ID and advertising consent");
+      const accepted = ads === "granted" || await page.evaluate(() => localStorage.getItem("elyio-advertising-consent") === "granted").catch(() => false);
+      if (!withPixels || !accepted) deepEqual(log.ads, [], "no advertising request without Pixel ID and advertising consent");
       await context.close();
     },
   };
@@ -353,7 +354,7 @@ for (const [label, response, firstParty, google] of outcomes) {
   await t.go("/en?utm_source=chatgpt&utm_medium=paid");
   await t.settle();
   await t.page.getByRole("button", { name: /Privacy \/ Analytics/ }).click();
-  await t.page.locator(".ga-consent-actions button").first().click();
+  await t.page.locator(".ga-consent-reject").click();
   deepEqual(await t.page.evaluate(() => Object.keys(localStorage).filter((key) => /attribution|acquisition/.test(key))), [], "revocation clears acquisition storage");
   equal(await t.page.evaluate(() => window["ga-disable-G-GP3VEHLNE2"]), true, "revocation disables the loaded Google tag");
   const sent = (await t.google()).length;
@@ -480,46 +481,99 @@ if (!withPixels) {
 }
 
 // --- 7. Advertising choice in the privacy panel and its disclosure ---------------
-const adsBox = (page) => page.locator(".ga-consent-ads input");
+const box = (page, name) => page.locator(`.ga-consent-option input[name=${name}]`);
+const press = async (t, name) => { await t.page.locator(`.ga-consent-${name}`).click(); await t.settle(); };
 const settings = (page) => page.getByRole("button", { name: /Privacy \/ Analytics|Paramètres de confidentialité|隐私与分析设置/ });
 const stored = (page) => page.evaluate(() => [localStorage.getItem("elyio-google-consent"), localStorage.getItem("elyio-advertising-consent")]);
+const sdkLoads = (t) => t.log.ads.filter((url) => url.includes("bzrcdn.openai.com")).length;
+for (const [locale, accept, reject, customize] of [["en", "Accept all", "Reject all", "Customize preferences"], ["fr", "Tout accepter", "Tout refuser", "Personnaliser mes choix"], ["zh-hans", "全部接受", "全部拒绝", "自定义偏好"]]) {
+  for (const path of [`/${locale}?oppref=CLICK1`, `/visit?from=organic&landing=home&locale=${locale}&oppref=CLICK1`]) {
+    const t = await open();
+    await t.go(path);
+    await t.page.locator(".ga-consent").waitFor();
+    deepEqual(await t.page.locator(".ga-consent-actions button").allInnerTexts(), [accept, reject, customize], `${path}: three options`);
+    equal(await t.page.locator(".ga-consent input").count(), 0, `${path}: no checkbox in the main panel`);
+    const look = (name) => t.page.locator(`.ga-consent-${name}`).evaluate((element) => { const style = getComputedStyle(element), { width, height } = element.getBoundingClientRect(); return [style.color, style.backgroundColor, style.borderColor, style.fontSize, style.fontWeight, Math.round(width), Math.round(height)]; });
+    deepEqual(await look("accept"), await look("reject"), `${path}: accepting and refusing are equally prominent`);
+    await t.close();
+  }
+}
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+  const t = await open();
+  await t.page.setViewportSize(viewport);
+  await t.go("/visit?locale=fr");
+  await t.page.locator(".ga-consent").waitFor();
+  await t.capture(); // a real click: fails if the panel covers the shutter
+  equal(t.log.recognize.length, 1, `${viewport.width}px: scanning works before any choice`);
+  equal(t.log.events.length + t.log.google, 0, `${viewport.width}px: nothing measured before a choice`);
+  await t.close();
+}
 if (!withPixels) {
   const t = await open();
   await t.go("/en");
-  await t.page.locator(".ga-consent").waitFor();
-  equal(await adsBox(t.page).count(), 0, "no advertising choice without a Pixel ID");
+  await press(t, "customize");
+  deepEqual([await box(t.page, "analytics").count(), await box(t.page, "ads").count()], [1, 0], "no advertising option without a Pixel ID");
   await t.close();
 } else {
-  for (const [locale, word] of [["en", "optional"], ["fr", "facultatif"], ["zh-hans", "可选"]]) {
-    const t = await open({ ads: "granted" }); // `ads` only tells close() that requests are expected
+  // `ads` tells close() that requests are expected; the stored value is removed.
+  const undecided = async (options) => {
+    const t = await open({ ...options, ads: "granted" });
     await t.page.addInitScript(() => { if (!sessionStorage.getItem("undecided")) { sessionStorage.setItem("undecided", "1"); localStorage.removeItem("elyio-advertising-consent"); } });
-    await t.go(`/${locale}?utm_source=chatgpt&utm_medium=paid&oppref=CLICK1`);
-    ok((await t.page.locator(".ga-consent-ads").innerText()).includes(word), `${locale}: advertising is described as optional`);
-    equal(await adsBox(t.page).isChecked(), false, `${locale}: advertising is not preselected`);
+    return t;
+  };
+  {
+    const t = await undecided();
+    await t.go("/en?oppref=CLICK1");
     await t.settle();
-    deepEqual(t.log.ads, [], `${locale}: nothing loads before a choice`);
-    await t.page.locator(".ga-consent-accept").click();
-    await t.settle();
-    deepEqual(await stored(t.page), ["granted", "denied"], `${locale}: accepting analytics alone refuses advertising`);
-    deepEqual(t.log.ads, [], `${locale}: no advertising request after analytics consent`);
+    deepEqual(t.log.ads, [], "nothing loads before a choice");
+    await press(t, "accept");
+    deepEqual([await stored(t.page), sdkLoads(t)], [["granted", "granted"], 1], "Accept all: analytics and one pixel");
+    ok((await t.google()).some((event) => event.name === "page_view"), "Accept all: GA page view");
+    ok(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")?.includes("CLICK1")), "Accept all: click ID kept");
     await settings(t.page).click();
-    await adsBox(t.page).check();
-    await t.page.locator(".ga-consent-accept").click();
-    await t.settle();
-    deepEqual(await stored(t.page), ["granted", "granted"], `${locale}: advertising granted in the settings`);
-    equal(t.log.ads.filter((url) => url.includes("bzrcdn.openai.com")).length, 1, `${locale}: SDK loaded once`);
-    ok(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")?.includes("CLICK1")), `${locale}: click ID kept after permission`);
+    deepEqual([await box(t.page, "analytics").isChecked(), await box(t.page, "ads").isChecked()], [true, true], "settings show the current choices");
+    await box(t.page, "ads").uncheck();
+    await press(t, "save");
+    deepEqual(await stored(t.page), ["granted", "denied"], "advertising withdrawn alone");
+    equal(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")), null, "click ID deleted on withdrawal");
     await settings(t.page).click();
-    equal(await adsBox(t.page).isChecked(), true, `${locale}: the box shows the current choice`);
-    await adsBox(t.page).uncheck();
-    await t.page.locator(".ga-consent-accept").click();
-    await t.settle();
-    deepEqual(await stored(t.page), ["granted", "denied"], `${locale}: advertising withdrawn alone`);
-    equal(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")), null, `${locale}: click ID deleted on withdrawal`);
+    await press(t, "accept");
     await settings(t.page).click();
-    await adsBox(t.page).check();
-    await t.page.locator(".ga-consent-actions button").first().click();
-    deepEqual(await stored(t.page), ["denied", "denied"], `${locale}: declining refuses both`);
+    await press(t, "reject");
+    deepEqual(await stored(t.page), ["denied", "denied"], "Reject all withdraws both");
+    equal(sdkLoads(t), 1, "the SDK is never loaded twice");
+    await t.close();
+  }
+  {
+    const t = await undecided();
+    await t.go("/en?oppref=CLICK1");
+    await press(t, "reject");
+    await cta(t.page).click();
+    await t.visit();
+    await t.capture();
+    deepEqual([await stored(t.page), t.log.ads.length, t.log.events.length + t.log.google + t.log.posthogRequests + t.log.acquisition.length, t.log.recognize.length], [["denied", "denied"], 0, 0, 1], "Reject all: no tracker, scanner works");
+    await t.close();
+  }
+  for (const [analytics, ads] of [[true, false], [false, true], [false, false], [true, true]]) {
+    const t = await undecided();
+    await t.go("/en?oppref=CLICK1");
+    await press(t, "customize");
+    deepEqual([await box(t.page, "analytics").isChecked(), await box(t.page, "ads").isChecked()], [false, false], "preferences are not preselected");
+    await box(t.page, "analytics").setChecked(analytics);
+    await box(t.page, "ads").setChecked(ads);
+    await press(t, "save");
+    deepEqual([await stored(t.page), sdkLoads(t), t.log.google > 0], [[analytics ? "granted" : "denied", ads ? "granted" : "denied"], ads ? 1 : 0, analytics], `custom choice: analytics ${analytics}, advertising ${ads}`);
+    await t.close();
+  }
+  {
+    const t = await undecided({ consent: "granted" });
+    await t.go("/en?oppref=CLICK1");
+    await t.settle();
+    equal(await t.page.locator(".ga-consent").count(), 0, "earlier analytics-only choice: not asked again");
+    await settings(t.page).click();
+    deepEqual([await box(t.page, "analytics").isChecked(), await box(t.page, "ads").isChecked()], [true, false], "earlier choice: advertising is off in the settings");
+    await press(t, "save");
+    deepEqual([await stored(t.page), t.log.ads], [["granted", "denied"], []], "earlier choice: never upgraded to advertising");
     await t.close();
   }
 
@@ -613,7 +667,7 @@ if (realSdk) {
   ok((await t.page.evaluate(() => window.__csp)).every((entry) => entry.startsWith("connect-src https://bzrcdn.openai.com")), "real SDK: only the matching configuration is blocked");
   await t.page.evaluate(() => { window.__csp = []; });
   await settings(t.page).click();
-  await t.page.locator(".ga-consent-actions button").first().click();
+  await t.page.locator(".ga-consent-reject").click();
   await t.settle();
   deepEqual((await t.context.cookies()).map((cookie) => cookie.name).filter((name) => /oppref|obref/.test(name)), [], "real SDK: cookies deleted on withdrawal");
   await t.page.evaluate(() => { window.__csp = []; });

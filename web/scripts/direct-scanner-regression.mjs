@@ -34,7 +34,7 @@ async function runCase(browser, name, viewport, userAgent, cameraAccepted, geolo
   await page.goto(`${baseUrl}/visit?from=organic&landing=home&locale=fr&utm_source=qa&utm_medium=in_app`);
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
   await page.reload({ waitUntil: "domcontentloaded" });
-  const consentButton = page.getByRole("button", { name: cameraAccepted ? /Accept|Accepter|接受/ : /Decline|Refuser|拒绝/ });
+  const consentButton = page.getByRole("button", { name: cameraAccepted ? /Accept all|Tout accepter|全部接受/ : /Reject all|Tout refuser|全部拒绝/ });
   try {
     await consentButton.waitFor({ state: "visible", timeout: 2000 });
     await consentButton.click();
