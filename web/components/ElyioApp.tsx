@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/useAuth";
 import { identify, track, trackOncePerSession, trackSessionStartedOnce } from "@/lib/analytics";
 import { useIsDesktop } from "@/lib/useIsDesktop";
 import { useMuseumDetection } from "@/lib/geolocation";
+import { museumName } from "@/lib/visit-names";
 import type { Locale } from "@/lib/types";
 import HomeScreen from "@/components/screens/HomeScreen";
 import CameraScreen from "@/components/screens/CameraScreen";
@@ -174,8 +175,10 @@ export default function ElyioApp({
     if (appliedMuseum.current === detection.museum) return;
     appliedMuseum.current = detection.museum;
     if (state.museumRecord?.id === detection.museum.id && !state.museumRecord.chosen) return;
+    // The visitor's own choice stands while the position does not rule it out.
+    if (state.museumRecord?.chosen && state.museumRecord.id !== detection.museum.id && detection.nearby.some((m) => m.id === state.museumRecord?.id)) return;
     actions.setMuseumContext(museumRecord(detection.museum)!, detection.museum.city || detection.museum.region || null);
-  }, [actions, detection.museum, detection.status, directToScanner, state.museumRecord, state.visitStarted]);
+  }, [actions, detection.museum, detection.nearby, detection.status, directToScanner, state.museumRecord, state.visitStarted]);
 
   useEffect(() => {
     // Once per page load: restoring a stored visit changes the locale, which
@@ -206,6 +209,11 @@ export default function ElyioApp({
   useEffect(() => {
     if (user) identify(user.id);
   }, [user]);
+
+  // Asked when no museum is known, or when the position fits only other ones.
+  const askMuseum = state.museumRecord
+    ? detection.status === "manual-prompt" && detection.nearby.length > 0 && !detection.nearby.some((m) => m.id === state.museumRecord?.id)
+    : detection.status === "manual-prompt" || detection.status === "manual-confirmed";
 
   const screens = (
     <AppScreens
@@ -248,15 +256,34 @@ export default function ElyioApp({
               frame). One CameraScreen instance now survives that
               transition untouched. */}
           {screens}
-          {directToScanner && state.visitStarted && !state.museumRecord && (state.screen === "camera" || state.screen === "card") && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museumRecord(museum, true)!, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
+          {directToScanner && state.visitStarted && askMuseum && (state.screen === "camera" || state.screen === "card") && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} nearby={detection.nearby} onSelect={(museum) => { detection.confirmManually(museum.id); actions.setMuseumContext(museumRecord(museum, true)!, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
         </div>
       </div>
     </main>
   );
 }
 
-function OptionalMuseumPicker({ locale, museums, onSelect }: { locale: Locale; museums: Museum[]; onSelect: (museum: Museum) => void }) {
+const PICKER = {
+  en: { which: "Which museum are you in?", none: "Museum not detected · Choose museum", other: "Another museum" },
+  fr: { which: "Dans quel musée êtes-vous ?", none: "Musée non détecté · Choisir un musée", other: "Un autre musée" },
+  "zh-Hans": { which: "您在哪座博物馆？", none: "未检测到博物馆 · 选择博物馆", other: "其他博物馆" },
+} as const;
+
+/** Never blocks the scanner: a scan works without an answer. */
+function OptionalMuseumPicker({ locale, museums, nearby, onSelect }: { locale: Locale; museums: Museum[]; nearby: Museum[]; onSelect: (museum: Museum) => void }) {
   const [open, setOpen] = useState(false);
-  const label = locale === "fr" ? "Musée non détecté · Choisir un musée" : locale === "zh-Hans" ? "未检测到博物馆 · 选择博物馆" : "Museum not detected · Choose museum";
-  return <div className="absolute left-3 right-3 top-3 z-30"><button type="button" className="rounded-full bg-black/65 px-3 py-2 text-xs text-white backdrop-blur" onClick={() => setOpen((value) => !value)}>{label}</button>{open && <div className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-black/85 p-2">{museums.map((museum) => <button key={museum.id} type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm text-white hover:bg-white/10" onClick={() => { onSelect(museum); setOpen(false); }}>{museum.name}</button>)}</div>}</div>;
+  const copy = PICKER[locale];
+  const rest = museums.filter((museum) => !nearby.includes(museum));
+  return (
+    <div className="absolute left-3 right-3 top-[104px] z-30" data-museum-picker={nearby.length ? "nearby" : "all"}>
+      <div className="flex items-center justify-between gap-2">
+        {nearby.length > 0 && <div className="rounded-full bg-black/65 px-3 py-2 text-xs text-white backdrop-blur">{copy.which}</div>}
+        <button type="button" aria-expanded={open} className="min-h-9 rounded-full bg-black/65 px-3 py-2 text-left text-xs text-white backdrop-blur" onClick={() => setOpen((value) => !value)}>{nearby.length ? copy.other : copy.none}</button>
+      </div>
+      {nearby.length > 0 && !open && <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {nearby.map((museum) => <button key={museum.id} type="button" title={museum.name} className="min-h-9 max-w-[230px] truncate rounded-full bg-[#F7F0E4] px-3 py-2 text-left text-xs font-semibold text-[#181714]" onClick={() => onSelect(museum)}>{museumName(museum, locale)}</button>)}
+      </div>}
+      {open && <div className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-black/85 p-2">{rest.map((museum) => <button key={museum.id} type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm text-white hover:bg-white/10" onClick={() => onSelect(museum)}>{museum.name}</button>)}</div>}
+    </div>
+  );
 }
