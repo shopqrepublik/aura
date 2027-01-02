@@ -7,5 +7,5 @@ export default async function LocaleLayout({ children, params }:{children:React.
   const { locale } = await params;
   if (!LOCALES.includes(locale as SeoLocale)) notFound();
   const language = locale === "zh-hans" ? "zh-Hans" : locale;
-  return <><meta httpEquiv="content-language" content={language}/><script dangerouslySetInnerHTML={{__html:`document.documentElement.lang=${JSON.stringify(language)}`}}/><div lang={language} className="seo-site">{children}</div></>;
+  return <><meta httpEquiv="content-language" content={language}/><div lang={language} className="seo-site">{children}</div></>;
 }

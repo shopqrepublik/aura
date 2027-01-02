@@ -13,7 +13,7 @@ export default function LandingVisitLink({
 }: {
   className: string;
   href: string;
-  sourceSurface: "landing_header" | "landing_hero" | "landing_footer";
+  sourceSurface: "landing_header" | "landing_hero" | "landing_footer" | "direct";
   children: ReactNode;
 }) {
   const visitHref = useVisitHref(href);
