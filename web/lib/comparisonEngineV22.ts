@@ -111,7 +111,7 @@ export function resolveV22Set(context: V22Context, catalog: V22Catalog = CORE_CA
       global(["luxury", "tech"]),
       global(["food", "everyday"]),
       local.length ? local : global(["pop", "tech", "everyday", "luxury"]),
-    ], seed, excluded);
+    ], seed, excluded, local.length ? [] : global(["pop", "tech", "everyday", "luxury", "food"]));
   } else if (context.mode === "simple") {
     const food = global(["food", "everyday"]).filter((r) => !SIMPLE_FORBIDDEN.has(r.id));
     const fallback = global(["food", "everyday", "tech"]).filter((r) => !SIMPLE_FORBIDDEN.has(r.id));
@@ -175,10 +175,18 @@ function maybeFounder(catalog: V22Catalog, context: V22Context, seed: string): V
   return { id: founder.id, category: "easter_egg", icon: founder.emoji || "☕", count: 1, humanized: "~1", label: text, text: `~1 ${text}`, punchline: null };
 }
 
-function pickSlots(slots: V22Reference[][], seed: string, excluded: Set<string>) {
+/**
+ * One reference per slot, never the same one twice in a set. `excluded` (the
+ * previous set) is only a preference: a small pool may have to repeat it.
+ * `lastSlotFallback` widens the last slot once its own pool has nothing new.
+ */
+function pickSlots(slots: V22Reference[][], seed: string, excluded: Set<string>, lastSlotFallback: V22Reference[] = []) {
   const result: V22Reference[] = [];
   slots.forEach((slot, index) => {
-    const pick = deterministicPick(slot, `${seed}|slot-${index}`, 1, new Set([...excluded, ...result.map((r) => r.id)]))[0];
+    const unused = (pool: V22Reference[]) => pool.filter((r) => !result.includes(r));
+    let pool = unused(slot);
+    if (index === slots.length - 1 && !pool.some((r) => !excluded.has(r.id))) pool = [...new Set([...pool, ...unused(lastSlotFallback)])];
+    const pick = deterministicPick(pool, `${seed}|slot-${index}`, 1, excluded)[0];
     if (pick) result.push(pick);
   });
   return result;
