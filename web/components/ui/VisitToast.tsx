@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { buildVisitGame } from "@/lib/visit-game";
+import { visitGame } from "@/lib/visit-game";
 import type { AppState } from "@/lib/app-state";
 import type { Artwork } from "@/lib/types";
 
@@ -16,16 +16,7 @@ export default function VisitToast({
   onDismissAchievement: () => void;
   onDismissMission: () => void;
 }) {
-  const game = buildVisitGame({
-    locale: state.locale,
-    museumName: state.museumName,
-    museumCity: state.museumCity,
-    startTime: state.startTime,
-    now: state.lastActivityAt || state.startTime || 0,
-    seenArtworks,
-    favoriteIds: state.favorites,
-    unlockedAchievements: state.unlockedAchievements,
-  });
+  const game = visitGame(state, seenArtworks);
   const achievement = state.achievementToast
     ? game.achievements.find((a) => a.id === state.achievementToast)
     : null;
@@ -33,14 +24,16 @@ export default function VisitToast({
     ? game.missions.find((m) => m.id === state.missionToast)
     : null;
 
+  const achievementId = achievement?.id;
+  const missionId = mission?.id;
   useEffect(() => {
-    if (!achievement && !mission) return;
+    if (!achievementId && !missionId) return;
     const id = window.setTimeout(() => {
-      if (achievement) onDismissAchievement();
-      if (mission) onDismissMission();
+      if (achievementId) onDismissAchievement();
+      if (missionId) onDismissMission();
     }, 3200);
     return () => window.clearTimeout(id);
-  }, [achievement, mission, onDismissAchievement, onDismissMission]);
+  }, [achievementId, missionId, onDismissAchievement, onDismissMission]);
 
   if (!achievement && !mission) return null;
 

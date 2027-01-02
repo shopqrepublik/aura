@@ -118,6 +118,20 @@ export default function HomePage({ locale }: { locale: SeoLocale }) {
             <h4>{c.discovery.look}</h4>
             <Discovery missions={c.discovery.missions} reveal={c.discovery.reveal} clue={c.discovery.clue} copy={c.discovery.copy} copied={c.discovery.copied} failed={c.discovery.failed} text={`${c.discovery.share}\n${SITE_URL}/${locale}`} />
           </div>
+          <div className="hp-sharing">
+            <div>
+              <h3>{c.sharing.title}</h3>
+              <p>{c.sharing.lead}</p>
+              <p>{c.sharing.journey}</p>
+              <p className="hp-note">{c.sharing.note}</p>
+            </div>
+            {c.sharing.cards.map(([alt, caption], index) => (
+              <figure key={caption}>
+                <Image src={`/landing/share-${index ? "recap" : "discovery"}-${locale}.webp`} alt={alt} width={864} height={1080} sizes="(max-width: 760px) calc(50vw - 26px), 330px" />
+                <figcaption className="hp-note">{caption}</figcaption>
+              </figure>
+            ))}
+          </div>
         </section>
 
         <section className="hp-wrap">

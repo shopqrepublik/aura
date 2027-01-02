@@ -40,6 +40,7 @@ export type GoogleEventName =
   | "share_card_viewed"
   | "share_completed"
   | "share_saved"
+  | "journey_viewed"
   | "pwa_install_prompt"
   | "pwa_installed";
 
@@ -501,6 +502,19 @@ onConsentChange((kind, choice) => {
     window.localStorage.removeItem(ACQUISITION_SENT_KEY);
   } catch { /* storage is optional */ }
 });
+
+/**
+ * Opening My Art Journey. Our own event API accepts a fixed list of names that
+ * does not include this one yet, so it goes to GA4 and PostHog only.
+ */
+export function trackJourneyViewed(properties: { works_count: number; museums_count: number; visits_count: number }) {
+  trackGoogleEvent("journey_viewed", { works_count: properties.works_count });
+  if (typeof window === "undefined" || analyticsConsent() !== "granted") return;
+  try {
+    ensureInit();
+    if (KEY) posthog.capture("journey_viewed", { ...attributionProperties(), ...properties });
+  } catch { /* analytics must never interfere with the visit */ }
+}
 
 let pendingUserId: string | undefined;
 

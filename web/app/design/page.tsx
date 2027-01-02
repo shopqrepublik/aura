@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Sparkles, EyeOff, MousePointerClick } from "lucide-react";
 import PhoneFrame from "@/components/ui/PhoneFrame";
 import HomeScreen from "@/components/screens/HomeScreen";
@@ -38,6 +39,9 @@ import type { Artwork } from "@/lib/types";
 //      reference's invented "€80–120M EST." example — this project's
 //      estimates are null until an editor reviews them, and that rule holds
 //      here too, including in the Recap demo (no fabricated billion badge).
+// Reads this browser's stored visits, which the server cannot know.
+const JourneyScreen = dynamic(() => import("@/components/screens/JourneyScreen"), { ssr: false });
+
 const NAV_ITEMS = [
   { id: "principles", label: "Principles" },
   { id: "palette", label: "Palette" },
@@ -93,7 +97,7 @@ const DEMO_SEEN: Artwork[] = DEMO_SEEN_IDS.map((id) => getArtwork(id)).filter((a
 
 // 11 highest-estimate catalog works, summed high-estimate crosses the real
 // €1B threshold (~€1045M) -- for exercising the Collector's Seal + the
-// widest headline size fitFontSize can pick, per recap-image.ts's own
+// widest value, per visit-game.ts's own
 // "isBillion" gate (never decorative, only shown past a genuine sum).
 const DEMO_BILLION_IDS = [
   "orsay_rf_2511", "orsay_rf_1975_19", "orsay_rf_2765", "orsay_rf_1961_6",
@@ -110,6 +114,8 @@ function demoState(overrides: Partial<AppState>): AppState {
     museumId: "orsay",
     museumName: "Musée d'Orsay",
     museumCity: "Paris",
+    museumRecord: { id: "orsay", name: "Musée d'Orsay", city: "Paris", country: "FR" },
+    activeMs: 50 * 60000,
     visitId: null,
     visitStarted: false,
     startTime: DEMO_NOW - 52 * 60000,
@@ -145,7 +151,7 @@ const SCREEN_DEMOS = [
         state={demoState({ seen: [] })}
         seenArtworks={[]}
         onStartVisit={noop}
-        onSetLocale={noop}
+        onSetLocale={noop} onOpenJourney={noop}
       />
     ),
   },
@@ -158,7 +164,7 @@ const SCREEN_DEMOS = [
         state={demoState({ visitStarted: true, seen: DEMO_SEEN_IDS })}
         seenArtworks={DEMO_SEEN}
         onStartVisit={noop}
-        onSetLocale={noop}
+        onSetLocale={noop} onOpenJourney={noop}
       />
     ),
   },
@@ -219,21 +225,27 @@ const SCREEN_DEMOS = [
         seenArtworks={DEMO_SEEN}
         onBack={noop}
         onContinueScanning={noop}
-        onCompleteVisit={noop}
+        onCompleteVisit={noop} onOpenJourney={noop}
       />
     ),
   },
   {
     id: "recap",
     label: "05 — VISIT RECAP • VIRAL",
-    note: "Native share sheet. Gradient mesh. Billion badge only fires past a real €1B threshold.",
-    node: <RecapScreen state={demoState({ screen: "recap" })} seenArtworks={DEMO_SEEN} onNewVisit={noop} />,
+    note: "Share card in three formats. The comparison comes from the comparison engine.",
+    node: <RecapScreen state={demoState({ screen: "recap" })} seenArtworks={DEMO_SEEN} onNewVisit={noop} onBack={noop} onOpenJourney={noop} />,
   },
   {
     id: "recap-billion",
     label: "05b — VISIT RECAP · €1B+",
-    note: "Widest headline size + Collector's Seal together -- checks the value/subtitle line gap at the largest fitFontSize candidate (recap-image.ts), not just the typical 3-work case.",
-    node: <RecapScreen state={demoState({ screen: "recap" })} seenArtworks={DEMO_BILLION_SEEN} onNewVisit={noop} />,
+    note: "The widest value and the billion achievement.",
+    node: <RecapScreen state={demoState({ screen: "recap" })} seenArtworks={DEMO_BILLION_SEEN} onNewVisit={noop} onBack={noop} onOpenJourney={noop} />,
+  },
+  {
+    id: "journey",
+    label: "06 — MY ART JOURNEY",
+    note: "Sum of the visits stored in this browser, plus the demo visit.",
+    node: <JourneyScreen state={demoState({ screen: "journey" })} seenArtworks={DEMO_BILLION_SEEN} onBack={noop} onScan={noop} />,
   },
 ];
 

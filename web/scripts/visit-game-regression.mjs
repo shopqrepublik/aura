@@ -9,7 +9,6 @@ function assert(condition, message) {
 
 const visitGameSource = readFileSync(new URL("../lib/visit-game.ts", import.meta.url), "utf8");
 const appStateSource = readFileSync(new URL("../lib/app-state.ts", import.meta.url), "utf8");
-const recapImageSource = readFileSync(new URL("../lib/recap-image.ts", import.meta.url), "utf8");
 
 assert(visitGameSource.includes("billion_euro_visitor"), "Billion Euro Visitor achievement missing");
 assert(visitGameSource.includes("summary.hasIndicativeValue && summary.indicativeValueLow >= 1000"), "Billion Euro Visitor must use the conservative low bound, not artist benchmarks or corrupted high ranges");
@@ -24,17 +23,18 @@ assert(!appStateSource.includes("nextAdded.delete(id);"), "Add-to-visit must not
 assert(appStateSource.includes('imageSourceType: "VISITOR_CAPTURE"'), "Visitor-captured scans must be explicitly marked as VISITOR_CAPTURE");
 assert(appStateSource.includes('return "PLACEHOLDER"'), "Placeholder images must be explicitly classified as PLACEHOLDER");
 assert(appStateSource.includes("withCapturedScanFallbackImage"), "Catalog placeholder images must be replaceable by the captured scan");
-assert(recapImageSource.includes('selectedImageSourceType(artwork) !== "PLACEHOLDER"'), "Share-card canvas must not draw placeholders as trophy hero artwork");
 assert(appStateSource.includes("elyio-current-visit-v2"), "Anonymous visit local persistence/version invalidation missing");
 assert(appStateSource.includes("favoriteOrder"), "Favorite order persistence missing");
 assert(appStateSource.includes('track("achievement_unlocked"'), "Achievement analytics missing");
 assert(appStateSource.includes('track("mission_completed"'), "Mission completion analytics missing");
-assert(recapImageSource.includes("RECAP_IMAGE_WIDTH = 1080"), "Share card width must be 1080");
-assert(recapImageSource.includes("RECAP_IMAGE_HEIGHT = 1920"), "Share card height must be 1920");
-assert(recapImageSource.includes("favoriteArtwork"), "Share card must support favorite artwork");
-assert(recapImageSource.includes("valueMoment"), "Share card must support a single value moment");
-assert(recapImageSource.includes("#D8B56D") && recapImageSource.includes("#080706"), "Share card must use the gold-on-charcoal trophy art direction");
-assert(!recapImageSource.includes("methodology"), "Share card must not render methodology");
-assert(!recapImageSource.includes("disclaimer"), "Share card must not render disclaimers");
+
+const cardSource = readFileSync(new URL("../lib/share-card.ts", import.meta.url), "utf8");
+const cardData = readFileSync(new URL("../lib/share-data.ts", import.meta.url), "utf8");
+const rights = readFileSync(new URL("../lib/image-rights.ts", import.meta.url), "utf8");
+for (const size of ["width: 1080, height: 1920", "width: 1080, height: 1350", "width: 1080, height: 1080"]) assert(cardSource.includes(size), `Share card format missing: ${size}`);
+assert(cardSource.includes("disclaimer"), "A card with an estimate must say that it is not an appraisal");
+assert(cardData.includes("visitGame") || cardData.includes("valueMoment.valueText"), "The card must take its value from the summary shown on screen");
+assert(rights.includes(`"VISITOR_CAPTURE"`), "Only allowed catalogue pictures and the visitor's own photos may be drawn, never placeholders");
+assert(!visitGameSource.includes("startTime"), "Visit time must be active time, not time since the start");
 
 console.log("visit-game regression passed");

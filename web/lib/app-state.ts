@@ -7,10 +7,15 @@ import { getAnonymousId, getSessionId, track, trackGoogleEvent } from "./analyti
 import { isRecognitionNetworkError } from "./recognitionErrors";
 import { buildGeneratedEnrichment, generatedValueReveal, type GeneratedEnrichment } from "./generated-enrichment";
 import { attachIndicativeValueIfEligible, fetchIndicativeValueReveal } from "./indicative-value";
-import { buildVisitGame } from "./visit-game";
+import { archiveVisit, type MuseumRecord } from "./art-journey";
+import { identify, isSameWork, isUncataloged } from "./artwork-identity";
+import { rememberPhoto, shareableImage } from "./image-rights";
+import { visitGame } from "./visit-game";
+import { activity, isStaleVisit } from "./visit-time";
+import { getIndicativeEligibleValue } from "./valueReveal";
 import type { Artwork, ArtworkImageSourceType, Locale, Mode, ValueReveal } from "./types";
 
-export type Screen = "home" | "camera" | "card" | "progress" | "recap";
+export type Screen = "home" | "camera" | "card" | "progress" | "recap" | "journey";
 
 // AI recognized an artwork/object, but it did not resolve to a full curated
 // ELYIO catalog record. The recognition is still useful: we keep the visitor's
@@ -23,6 +28,7 @@ export interface UncatalogedSighting {
   objectType?: string | null;
   confidence?: number | null;
   imageUrl?: string | null;
+  thumbnail?: string;
   enrichment: GeneratedEnrichment;
   valueReveal?: ValueReveal | null;
 }
@@ -38,10 +44,15 @@ export interface AppState {
   museumId: string | null;
   museumName: string | null;
   museumCity: string | null;
+  // The three fields above also hold a default museum that only helps
+  // recognition. This one is set when the position matched a museum or the
+  // visitor chose it, and is the only one shown or counted as a visit.
+  museumRecord: MuseumRecord | null;
   visitId: string | null;
   visitStarted: boolean;
   startTime: number | null;
   lastActivityAt: number | null;
+  activeMs: number;
   completedAt: number | null;
   seen: string[]; // artwork ids, in scan order
   favorites: Set<string>;
@@ -68,10 +79,12 @@ const initialState: AppState = {
   museumId: null,
   museumName: null,
   museumCity: null,
+  museumRecord: null,
   visitId: null,
   visitStarted: false,
   startTime: null,
   lastActivityAt: null,
+  activeMs: 0,
   completedAt: null,
   seen: [],
   favorites: new Set(),
@@ -137,6 +150,14 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   useEffect(() => {
     const stored = loadVisitState();
     if (!stored) return;
+    if (isStaleVisit(stored)) {
+      // Opening ELYIO the next day starts another visit; this one is kept in
+      // the journey. The locale is the only thing carried over.
+      clearVisitState();
+      archiveVisit(stored, resolveSeenArtworks(stored));
+      if (!options?.initialLocale) queueMicrotask(() => setState((s) => ({ ...s, locale: stored.locale })));
+      return;
+    }
     visitTrackingRef.current.resumed = isRecent(stored.lastActivityAt);
     let cancelled = false;
     queueMicrotask(() => {
@@ -152,14 +173,25 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A page left open overnight is reloaded, so that the next visit gets a
+  // fresh position instead of yesterday's museum.
+  const { visitStarted, lastActivityAt } = state;
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && isStaleVisit({ visitStarted, lastActivityAt })) window.location.reload();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [visitStarted, lastActivityAt]);
+
   const goto = useCallback((screen: Screen) => {
     if (typeof window !== "undefined") {
       window.history.pushState({ ...(window.history.state || {}), elyioScreen: screen }, "", window.location.href);
     }
-    setState((s) => persistVisitState({ ...s, screen, lastActivityAt: Date.now() }));
+    setState((s) => persistVisitState({ ...s, screen, ...activity(s) }));
   }, []);
   const restoreScreen = useCallback((screen: Screen) => {
-    setState((s) => persistVisitState({ ...s, screen, lastActivityAt: Date.now() }));
+    setState((s) => persistVisitState({ ...s, screen, ...activity(s) }));
   }, []);
   const setLocale = useCallback((locale: Locale) => setState((s) => persistVisitState({ ...s, locale })), []);
   const setMode = useCallback((mode: Mode) => setState((s) => ({ ...s, mode })), []);
@@ -168,7 +200,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   // (detected via GPS or manually confirmed), not a hardcoded constant.
   // Resolved once here and reused for every recognize() call during this
   // visit, rather than re-checking geolocation per scan.
-  const startVisit = useCallback(async (museumId?: string | null, museumName?: string | null, museumCity?: string | null) => {
+  const startVisit = useCallback(async (museumId?: string | null, museumName?: string | null, museumCity?: string | null, museumRecord: MuseumRecord | null = null) => {
     const tracking = visitTrackingRef.current;
     if (!tracking.scannerOpened) {
       tracking.scannerOpened = true;
@@ -188,6 +220,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         museumId: museumId || null,
         museumName: museumName || null,
         museumCity: museumCity || null,
+        museumRecord,
       });
     });
     setState((s) => {
@@ -204,14 +237,18 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
     goto("camera");
   }, [goto, state.locale]);
 
-  const setMuseumContext = useCallback((museumId: string, museumName?: string | null, museumCity?: string | null) => {
-    museumContextRef.current = { id: museumId, name: museumName || null, city: museumCity || null };
-    setState((s) => persistVisitState({ ...s, museumId, museumName: museumName || null, museumCity: museumCity || null, lastActivityAt: Date.now() }));
+  const setMuseumContext = useCallback((museum: MuseumRecord, museumCity: string | null) => {
+    museumContextRef.current = { id: museum.id, name: museum.name, city: museumCity };
+    setState((s) => {
+      const context = { museumId: museum.id, museumName: museum.name, museumCity, museumRecord: museum };
+      if (s.museumRecord && s.museumRecord.id !== museum.id && s.seen.length) return persistVisitState({ ...nextMuseumVisit(s), ...context });
+      return persistVisitState({ ...s, ...context, ...activity(s) });
+    });
   }, []);
 
   const recognizeFrame = useCallback(async (imageBase64: string) => {
     const latestMuseum = museumContextRef.current;
-    setState((s) => persistVisitState({ ...s, scanStatus: "scanning", recognitionRequestId: null, pendingRecognitionImageBase64: null, lastActivityAt: Date.now() }));
+    setState((s) => persistVisitState({ ...s, scanStatus: "scanning", recognitionRequestId: null, pendingRecognitionImageBase64: null, ...activity(s) }));
     const recognitionAttemptId = eventId();
     track("image_captured", { museum_id: latestMuseum.id, recognition_attempt_id: recognitionAttemptId });
     track("scan_attempt", { museum_id: latestMuseum.id, seen_count: state.seen.length, recognition_attempt_id: recognitionAttemptId });
@@ -271,19 +308,24 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
             confidence: result.confidence,
             ai_candidate: uncataloged,
           });
-          const sighting = await enrichUncatalogedSightingValue(
+          const recognizedSighting = await enrichUncatalogedSightingValue(
             buildUncatalogedSighting(uncataloged, result.vision, result.confidence, imageBase64),
             state.museumName
           );
-          setState((s) => persistVisitState(applyVisitGameUnlocks({
+          const thumbnail = await photoThumbnail(recognizedSighting.imageUrl);
+          setState((s) => {
+            const sighting = { ...recognizedSighting, id: knownWorkId(s, recognizedSighting), thumbnail };
+            rememberPhoto(sighting.id, sighting.imageUrl);
+            return persistVisitState(applyVisitGameUnlocks({
             ...recordUncatalogedDiscovery(s, sighting, s.locale),
             uncatalogedSighting: sighting,
             currentArtwork: null,
             scanStatus: null,
             screen: "card",
             cardOpenedAt: Date.now(),
-            lastActivityAt: Date.now(),
-          }, s)));
+            ...activity(s),
+            }, s));
+          });
           track("result_viewed", {
             result_type: "uncataloged",
             museum_id: state.museumId,
@@ -300,7 +342,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         track("recognition_failed", { museum_id: state.museumId, reason, recognition_attempt_id: recognitionAttemptId });
         if (reason === "no_match") track("catalog_no_match", { museum_id: state.museumId, confidence: result.confidence, recognition_attempt_id: recognitionAttemptId });
         trackGoogleEvent("recognition_failed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "other", catalog_status: reason === "no_match" ? "no_match" : "error", source_surface: "scanner" }, { eventId: recognitionAttemptId });
-        setState((s) => persistVisitState({ ...s, scanStatus: "not_identified", pendingRecognitionImageBase64: null, lastActivityAt: Date.now() }));
+        setState((s) => persistVisitState({ ...s, scanStatus: "not_identified", pendingRecognitionImageBase64: null, ...activity(s) }));
         return;
       }
 
@@ -342,6 +384,8 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         await attachIndicativeValueIfEligible(artwork, state.museumName, artwork.why?.en || artwork.editorialStatus),
         imageBase64
       );
+      rememberPhoto(artwork.id, capturedImageDataUrl(imageBase64));
+      if (!shareableImage(artwork)) artwork = { ...artwork, thumbnail: await photoThumbnail(capturedImageDataUrl(imageBase64)) };
 
       setState((s) => {
         const next: AppState = {
@@ -353,7 +397,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
           pendingRecognitionImageBase64: null,
           screen: "card",
           cardOpenedAt: Date.now(),
-          lastActivityAt: Date.now(),
+          ...activity(s),
         };
         return persistVisitState(applyVisitGameUnlocks(next, s));
       });
@@ -373,7 +417,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         // an honest no_match response, and the frame is kept for a retry.
         scanStatus: networkError ? "network_error" : "service_error",
         pendingRecognitionImageBase64: imageBase64,
-        lastActivityAt: Date.now(),
+        ...activity(s),
       }));
     }
   }, [state.catalogArtworks, state.locale, state.mode, state.museumCity, state.museumId, state.museumName, state.seen.length]);
@@ -388,7 +432,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       track("artwork_added", { artwork_id: id, source: "manual_confirm" });
       if (s.visitId) api.addVisitArtwork(s.visitId, id, s.lastConfidence).catch(() => {});
       const nextSeen = appendUnique(s.seen, id);
-      return persistVisitState(applyVisitGameUnlocks({ ...s, added: nextAdded, seen: nextSeen, lastActivityAt: Date.now() }, s));
+      return persistVisitState(applyVisitGameUnlocks({ ...s, added: nextAdded, seen: nextSeen, ...activity(s) }, s));
     });
   }, []);
 
@@ -400,7 +444,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       const nextAdded = new Set(s.uncatalogedAdded);
       const nextCatalogArtworks = { ...s.catalogArtworks };
       nextAdded.add(id);
-      nextCatalogArtworks[id] = uncatalogedArtworkForVisit(s.uncatalogedSighting, s.locale);
+      if (isUncataloged(id)) nextCatalogArtworks[id] = uncatalogedArtworkForVisit(s.uncatalogedSighting, s.locale);
       const nextSeen = appendUnique(s.seen, id);
       track("artwork_added", {
         artwork_id: id,
@@ -409,7 +453,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         artist: s.uncatalogedSighting.artist,
         title: s.uncatalogedSighting.title,
       });
-      return persistVisitState(applyVisitGameUnlocks({ ...s, uncatalogedAdded: nextAdded, catalogArtworks: nextCatalogArtworks, seen: nextSeen, lastActivityAt: Date.now() }, s));
+      return persistVisitState(applyVisitGameUnlocks({ ...s, uncatalogedAdded: nextAdded, catalogArtworks: nextCatalogArtworks, seen: nextSeen, ...activity(s) }, s));
     });
   }, []);
 
@@ -432,7 +476,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         track("favorite_added", { artwork_id: id });
       }
       const nextSeen = appendUnique(s.seen, id);
-      return persistVisitState(applyVisitGameUnlocks({ ...s, favorites: next, favoriteOrder, added: nextAdded, seen: nextSeen, lastActivityAt: Date.now() }, s));
+      return persistVisitState(applyVisitGameUnlocks({ ...s, favorites: next, favoriteOrder, added: nextAdded, seen: nextSeen, ...activity(s) }, s));
     });
   }, []);
 
@@ -450,7 +494,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         next.add(id);
         favoriteOrder.push(id);
         nextAdded.add(id);
-        if (!nextCatalogArtworks[id]) nextCatalogArtworks[id] = uncatalogedArtworkForVisit(s.uncatalogedSighting, s.locale);
+        if (isUncataloged(id) && !nextCatalogArtworks[id]) nextCatalogArtworks[id] = uncatalogedArtworkForVisit(s.uncatalogedSighting, s.locale);
         if (!s.seen.includes(id)) {
           track("artwork_added", { artwork_id: id, result_type: "uncataloged", source: "favorite_backfill" });
         }
@@ -458,7 +502,7 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
         track("favorite_added", { artwork_id: id, result_type: "uncataloged" });
       }
       const nextSeen = appendUnique(s.seen, id);
-      return persistVisitState(applyVisitGameUnlocks({ ...s, favorites: next, favoriteOrder, uncatalogedAdded: nextAdded, catalogArtworks: nextCatalogArtworks, seen: nextSeen, lastActivityAt: Date.now() }, s));
+      return persistVisitState(applyVisitGameUnlocks({ ...s, favorites: next, favoriteOrder, uncatalogedAdded: nextAdded, catalogArtworks: nextCatalogArtworks, seen: nextSeen, ...activity(s) }, s));
     });
   }, []);
 
@@ -472,7 +516,9 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       if (!isRecent(s.completedAt)) track("visit_completed", { works_count: s.seen.length });
       track("finish_visit_clicked", { works_count: s.seen.length });
       track("recap_viewed", { works_count: s.seen.length });
-      return persistVisitState({ ...s, completedAt: Date.now(), lastActivityAt: Date.now() });
+      const completed = persistVisitState({ ...s, completedAt: Date.now(), ...activity(s) });
+      archiveVisit(completed, resolveSeenArtworks(completed));
+      return completed;
     });
     if (state.visitId) {
       api.completeVisit(state.visitId).catch(() => {});
@@ -483,7 +529,10 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   const newVisit = useCallback(() => {
     clearVisitState();
     visitTrackingRef.current = { resumed: false, scannerOpened: false };
-    setState((s) => ({ ...initialState, locale: s.locale }));
+    setState((s) => {
+      archiveVisit(s, resolveSeenArtworks(s));
+      return { ...initialState, locale: s.locale };
+    });
   }, []);
 
   const dismissAchievementToast = useCallback(() => {
@@ -526,6 +575,90 @@ function appendUnique(ids: string[], id: string): string[] {
   return ids.includes(id) ? ids : [...ids, id];
 }
 
+/** The ID under which the visit already holds this work, or the new one. */
+function knownWorkId(state: AppState, sighting: UncatalogedSighting): string {
+  const work = { id: sighting.id, artist: sighting.enrichment.displayArtist || sighting.artist, titles: [sighting.enrichment.displayTitle, sighting.title].filter((title): title is string => !!title) };
+  return resolveSeenArtworks(state).find((known) => isSameWork(identify(known), work))?.id || sighting.id;
+}
+
+/**
+ * Keeps one entry per artwork: visits stored by earlier versions hold one per
+ * scan, and a catalogue match can follow an AI result for the same work.
+ */
+function mergeRepeatedWorks(state: AppState): AppState {
+  const kept: Artwork[] = [];
+  const replaced = new Map<string, string>();
+  for (const artwork of resolveSeenArtworks(state)) {
+    const index = kept.findIndex((known) => isSameWork(identify(known), identify(artwork)));
+    if (index < 0) { kept.push(artwork); continue; }
+    const winner = isUncataloged(kept[index].id) && !isUncataloged(artwork.id) ? artwork : kept[index];
+    replaced.set(winner === artwork ? kept[index].id : artwork.id, winner.id);
+    for (const [from, to] of replaced) if (to === kept[index].id) replaced.set(from, winner.id);
+    kept[index] = winner;
+  }
+  if (!replaced.size) return state;
+  const merge = (ids: Iterable<string>) => [...new Set([...ids].map((id) => replaced.get(id) || id))];
+  return {
+    ...state,
+    seen: merge(state.seen),
+    favorites: new Set(merge(state.favorites)),
+    favoriteOrder: merge(state.favoriteOrder),
+    added: new Set(merge(state.added)),
+    uncatalogedAdded: new Set(merge(state.uncatalogedAdded)),
+    catalogArtworks: Object.fromEntries(Object.entries(state.catalogArtworks).filter(([id]) => !replaced.has(id))),
+  };
+}
+
+/** Another museum is another visit. The result being read moves along. */
+function nextMuseumVisit(state: AppState): AppState {
+  const open = state.screen === "card" ? state.currentArtwork?.id || state.uncatalogedSighting?.id : undefined;
+  const kept = open && state.seen.includes(open) ? [open] : [];
+  const previous = { ...state, seen: state.seen.filter((id) => !kept.includes(id)) };
+  archiveVisit(previous, resolveSeenArtworks(previous));
+  const only = (ids: Iterable<string>) => [...ids].filter((id) => kept.includes(id));
+  return {
+    ...initialState,
+    locale: state.locale,
+    mode: state.mode,
+    screen: state.screen,
+    scanStatus: state.scanStatus,
+    visitStarted: true,
+    startTime: Date.now(),
+    lastActivityAt: Date.now(),
+    currentArtwork: state.currentArtwork,
+    uncatalogedSighting: state.uncatalogedSighting,
+    cardOpenedAt: state.cardOpenedAt,
+    lastConfidence: state.lastConfidence,
+    seen: kept,
+    added: new Set(only(state.added)),
+    uncatalogedAdded: new Set(only(state.uncatalogedAdded)),
+    favorites: new Set(only(state.favorites)),
+    favoriteOrder: only(state.favoriteOrder),
+    catalogArtworks: Object.fromEntries(Object.entries(state.catalogArtworks).filter(([id]) => kept.includes(id))),
+  };
+}
+
+/** Small enough to keep one per work in the browser's storage for years. */
+function photoThumbnail(dataUrl: string | null | undefined): Promise<string | undefined> {
+  if (!dataUrl?.startsWith("data:image/jpeg")) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const image = new Image();
+    const timer = window.setTimeout(() => resolve(undefined), 1500);
+    image.onload = () => {
+      window.clearTimeout(timer);
+      try {
+        const canvas = document.createElement("canvas");
+        const side = Math.min(image.width, image.height);
+        canvas.width = canvas.height = 240;
+        canvas.getContext("2d")!.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 240, 240);
+        resolve(canvas.toDataURL("image/jpeg", 0.6));
+      } catch { resolve(undefined); }
+    };
+    image.onerror = () => { window.clearTimeout(timer); resolve(undefined); };
+    image.src = dataUrl;
+  });
+}
+
 function recordCatalogDiscovery(state: AppState, artwork: Artwork, confidence: number): AppState {
   const alreadySeen = state.seen.includes(artwork.id);
   const nextAdded = new Set(state.added);
@@ -534,13 +667,13 @@ function recordCatalogDiscovery(state: AppState, artwork: Artwork, confidence: n
     track("artwork_added", { artwork_id: artwork.id, source: "auto_sighting" });
     if (state.visitId) api.addVisitArtwork(state.visitId, artwork.id, confidence).catch(() => {});
   }
-  return {
+  return mergeRepeatedWorks({
     ...state,
     added: nextAdded,
     catalogArtworks: getArtwork(artwork.id) ? state.catalogArtworks : { ...state.catalogArtworks, [artwork.id]: artwork },
     seen: appendUnique(state.seen, artwork.id),
-    lastActivityAt: Date.now(),
-  };
+    ...activity(state),
+  });
 }
 
 function recordUncatalogedDiscovery(state: AppState, sighting: UncatalogedSighting, locale: Locale): AppState {
@@ -548,7 +681,13 @@ function recordUncatalogedDiscovery(state: AppState, sighting: UncatalogedSighti
   const nextAdded = new Set(state.uncatalogedAdded);
   const nextCatalogArtworks = { ...state.catalogArtworks };
   nextAdded.add(sighting.id);
-  nextCatalogArtworks[sighting.id] = uncatalogedArtworkForVisit(sighting, locale);
+  // A catalogue record stays as it is when AI recognizes the same work again.
+  if (isUncataloged(sighting.id)) {
+    const known = nextCatalogArtworks[sighting.id];
+    const artwork = uncatalogedArtworkForVisit(sighting, locale);
+    // A repeat scan may come back without an estimate; keep the one we had.
+    nextCatalogArtworks[sighting.id] = known && !getIndicativeEligibleValue(artwork) ? { ...artwork, valueReveal: known.valueReveal } : artwork;
+  }
   if (!alreadySeen) {
     track("artwork_added", {
       artwork_id: sighting.id,
@@ -563,7 +702,7 @@ function recordUncatalogedDiscovery(state: AppState, sighting: UncatalogedSighti
     uncatalogedAdded: nextAdded,
     catalogArtworks: nextCatalogArtworks,
     seen: appendUnique(state.seen, sighting.id),
-    lastActivityAt: Date.now(),
+    ...activity(state),
   };
 }
 
@@ -635,15 +774,19 @@ function loadVisitState(): AppState | null {
     if (!raw) return null;
     const stored = JSON.parse(raw) as StoredVisitState;
     if (stored.version !== 1 || !stored.state?.visitStarted) return null;
-    return {
+    return mergeRepeatedWorks({
       ...stored.state,
+      // Visits saved before these fields existed: nothing proves the museum or
+      // the time, so the title names no place and the clock starts again.
+      museumRecord: stored.state.museumRecord || null,
+      activeMs: stored.state.activeMs || 0,
       // The request behind a persisted "scanning" died with the previous page;
       // restoring it would leave the shutter disabled for the whole visit.
       scanStatus: stored.state.scanStatus === "scanning" ? null : stored.state.scanStatus,
       favorites: new Set(stored.state.favorites || []),
       added: new Set(stored.state.added || []),
       uncatalogedAdded: new Set(stored.state.uncatalogedAdded || []),
-    };
+    });
   } catch {
     return null;
   }
@@ -704,29 +847,8 @@ function resolveSeenArtworks(state: AppState): Artwork[] {
 
 function applyVisitGameUnlocks(next: AppState, previous?: AppState): AppState {
   const now = Date.now();
-  const seenArtworks = resolveSeenArtworks(next);
-  const before = previous
-    ? buildVisitGame({
-        locale: previous.locale,
-        museumName: previous.museumName,
-        museumCity: previous.museumCity,
-        startTime: previous.startTime,
-        now,
-        seenArtworks: resolveSeenArtworks(previous),
-        favoriteIds: previous.favorites,
-        unlockedAchievements: previous.unlockedAchievements,
-      })
-    : null;
-  const game = buildVisitGame({
-    locale: next.locale,
-    museumName: next.museumName,
-    museumCity: next.museumCity,
-    startTime: next.startTime,
-    now,
-    seenArtworks,
-    favoriteIds: next.favorites,
-    unlockedAchievements: next.unlockedAchievements,
-  });
+  const before = previous ? visitGame(previous, resolveSeenArtworks(previous)) : null;
+  const game = visitGame(next, resolveSeenArtworks(next));
 
   const unlockedAchievements = { ...next.unlockedAchievements };
   let achievementToast = next.achievementToast;
@@ -773,6 +895,7 @@ function uncatalogedArtworkForVisit(sighting: UncatalogedSighting, locale: Local
     imageUrl,
     imageSourceType,
     imageSourceId: sighting.imageUrl ? imageSourceId(sighting.imageUrl) : "placeholder:uncataloged",
+    ...(sighting.thumbnail ? { thumbnail: sighting.thumbnail } : {}),
     accent: "#8C6A4C",
     priority: "uncataloged",
     needsEditorialReview: true,

@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Heart, ScanLine, Trophy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Heart, ScanLine, Trophy } from "lucide-react";
 import { artworkArtistDisplayName } from "@/lib/artist-display";
 import { resolveTitle } from "@/lib/artworks";
 import { tt } from "@/lib/i18n";
-import { buildVisitGame, visitHeadline } from "@/lib/visit-game";
+import { visitGame, type VisitValueMoment } from "@/lib/visit-game";
+import { SHARE_COPY } from "@/lib/share-copy";
+import { museumName, visitHeadline } from "@/lib/visit-names";
 import type { AppState } from "@/lib/app-state";
 import type { Artwork } from "@/lib/types";
 
@@ -17,12 +19,14 @@ export default function ProgressScreen({
   onBack,
   onContinueScanning,
   onCompleteVisit,
+  onOpenJourney,
 }: {
   state: AppState;
   seenArtworks: Artwork[];
   onBack: () => void;
   onContinueScanning: () => void;
   onCompleteVisit: () => void;
+  onOpenJourney: () => void;
 }) {
   const [now, setNow] = useState<number | null>(null);
 
@@ -38,16 +42,7 @@ export default function ProgressScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const game = buildVisitGame({
-    locale: state.locale,
-    museumName: state.museumName,
-    museumCity: state.museumCity,
-    startTime: state.startTime,
-    now: now || state.lastActivityAt || state.startTime || 0,
-    seenArtworks,
-    favoriteIds: state.favorites,
-    unlockedAchievements: state.unlockedAchievements,
-  });
+  const game = visitGame(state, seenArtworks, now || undefined);
   const mission = game.primaryMission;
   const thumbnails = useMemo(() => seenArtworks.slice().reverse(), [seenArtworks]);
   const valueMoment = game.recap.valueMoment;
@@ -73,13 +68,13 @@ export default function ProgressScreen({
 
         <div className="mt-7">
           <div className="text-[11px] font-semibold tracking-[0.13em] uppercase text-[#67635C]">
-            {state.museumName || tt("live_progress", state.locale)}
+            {state.museumRecord ? museumName(state.museumRecord, state.locale) : tt("live_progress", state.locale)}
           </div>
           <h1
             className="mt-2 text-[#181714] font-medium leading-[0.95] tracking-[-0.035em]"
             style={{ ...editorial, fontSize: "clamp(40px, 12vw, 56px)" }}
           >
-            {visitHeadline(state.museumName, state.locale, game.metrics.artworksCount <= 1)}
+            {visitHeadline(state.museumRecord, state.locale)}
           </h1>
         </div>
 
@@ -192,6 +187,11 @@ export default function ProgressScreen({
             </div>
           )}
         </section>
+
+        <button type="button" onClick={onOpenJourney} className="mt-5 w-full min-h-[52px] border-y border-[rgba(24,23,20,0.1)] flex items-center justify-between text-[15px] font-medium text-[#25231F]">
+          {SHARE_COPY[state.locale].openJourney}
+          <ArrowRight className="w-4 h-4" />
+        </button>
       </div>
 
       <div className="sticky bottom-0 left-0 right-0 p-3 pb-[max(28px,env(safe-area-inset-bottom))] space-y-3 bg-gradient-to-t from-[#F7F3EC] via-[#F7F3EC]/92 to-transparent">
@@ -225,7 +225,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-function VisitMomentCard({ valueMoment }: { valueMoment: ReturnType<typeof buildVisitGame>["recap"]["valueMoment"] }) {
+function VisitMomentCard({ valueMoment }: { valueMoment: VisitValueMoment }) {
   return (
     <div className="rounded-[16px] bg-[#FBF8F2] border border-[rgba(24,23,20,0.06)] p-4 min-h-[132px]">
       <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#67635C]">
@@ -237,7 +237,7 @@ function VisitMomentCard({ valueMoment }: { valueMoment: ReturnType<typeof build
       ) : (
         <>
           <div className="mt-3 text-[24px] leading-none font-medium text-[#181714] tabular-nums" style={editorial}>{valueMoment.valueText}</div>
-          <div className="mt-2 text-[12px] leading-[16px] text-[#67635C]">{valueMoment.subtitle}</div>
+          <div className="mt-2 text-[12px] leading-[16px] text-[#67635C]">{valueMoment.subtitle}{valueMoment.coverage && <><br />{valueMoment.coverage}</>}</div>
         </>
       )}
     </div>

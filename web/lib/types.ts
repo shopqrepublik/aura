@@ -111,6 +111,8 @@ export interface Artwork {
   imageUrl: string;
   imageSourceType?: ArtworkImageSourceType;
   imageSourceId?: string;
+  /** Small copy of a visitor photo for the journey list. */
+  thumbnail?: string;
   accent: string;
   priority: string;
   needsEditorialReview: boolean;

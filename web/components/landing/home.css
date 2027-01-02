@@ -8,8 +8,8 @@
    close to the real ones, which keeps the scrollbar steady. A menu anchor switches
    this off (:target), so that the jump uses real positions. */
 .hp:not(:has(:target)) main>section:nth-of-type(n+4){content-visibility:auto;contain-intrinsic-size:auto var(--h)}
-.hp main>section:nth-of-type(4){--h:835px}.hp main>section:nth-of-type(5){--h:975px}.hp main>section:nth-of-type(6){--h:300px}.hp main>section:nth-of-type(7){--h:1160px}.hp main>section:nth-of-type(8){--h:670px}.hp main>section:nth-of-type(9){--h:376px}
-@media(max-width:760px){.hp main>section:nth-of-type(4){--h:1165px}.hp main>section:nth-of-type(5){--h:1410px}.hp main>section:nth-of-type(6){--h:615px}.hp main>section:nth-of-type(7){--h:885px}.hp main>section:nth-of-type(8){--h:810px}.hp main>section:nth-of-type(9){--h:330px}}
+.hp main>section:nth-of-type(4){--h:835px}.hp main>section:nth-of-type(5){--h:1555px}.hp main>section:nth-of-type(6){--h:300px}.hp main>section:nth-of-type(7){--h:1160px}.hp main>section:nth-of-type(8){--h:670px}.hp main>section:nth-of-type(9){--h:376px}
+@media(max-width:760px){.hp main>section:nth-of-type(4){--h:1165px}.hp main>section:nth-of-type(5){--h:2110px}.hp main>section:nth-of-type(6){--h:615px}.hp main>section:nth-of-type(7){--h:885px}.hp main>section:nth-of-type(8){--h:810px}.hp main>section:nth-of-type(9){--h:330px}}
 html:has(.hp){scroll-padding-top:84px}
 @media(prefers-reduced-motion:no-preference){html:has(.hp){scroll-behavior:smooth}}
 .hp h1,.hp h2,.hp h3{font-family:var(--serif);font-weight:400;line-height:1.04;letter-spacing:-.02em;text-wrap:balance}
@@ -110,6 +110,11 @@ html:has(.hp){scroll-padding-top:84px}
 .hp-value-actions p{max-width:260px;color:#d2c9c2;font-size:14px;line-height:1.45}
 
 .hp-experience{display:grid;grid-template-columns:1.1fr .9fr;align-items:start;gap:78px}
+.hp-sharing{grid-column:1/-1;display:grid;grid-template-columns:minmax(290px,1fr) minmax(0,330px) minmax(0,330px);align-items:center;gap:28px;padding-top:56px;border-top:1px solid var(--line)}
+.hp .hp-sharing h3{margin:0 0 18px;font-size:38px;line-height:1.12;text-wrap:balance}
+.hp-sharing p+p{margin-top:14px}
+.hp-sharing img{border-radius:10px}
+.hp-sharing figcaption{margin-top:10px;text-align:center}
 .hp-features{margin-top:30px}
 .hp-features li{display:grid;grid-template-columns:160px 1fr;gap:20px;padding-block:18px;border-top:1px solid var(--line)}
 .hp-discovery{padding:24px 25px 20px;background:var(--wash)}
@@ -185,6 +190,7 @@ html:has(.hp){scroll-padding-top:84px}
   .hp-amount{font-size:clamp(58px,19vw,84px)}.hp:lang(zh-Hans) .hp-amount{font-size:clamp(33px,9.6vw,46px)}
   .hp-compare li{grid-template-columns:112px 1fr;gap:12px}.hp-compare small{display:none}.hp-compare strong{font-size:28px}
   .hp-discovery{padding:18px 18px 12px}
+  .hp-sharing{grid-template-columns:1fr 1fr;gap:24px 12px;padding-top:36px}.hp-sharing>div{grid-column:1/-1}.hp .hp-sharing h3{font-size:31px}
   .hp-trust{padding-block:38px 62px}.hp-source{padding:18px 0 0;border:0;border-top:1px solid var(--line)}
   .hp-atlas{padding-block:64px}.hp-atlas-head{margin-bottom:24px}.hp-featured{grid-template-columns:1fr 1fr;gap:0 18px}.hp-featured strong{font-size:26px}
   .hp-directory{margin-block:14px 18px}.hp-directory-toggle{display:inline-flex}.hp-directory[data-open=false] .hp-directory-list{display:none}.hp-directory input{margin-top:10px}.hp-cities{columns:2;column-gap:20px}.hp-city a{padding-block:8px}

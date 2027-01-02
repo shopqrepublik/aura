@@ -1,3 +1,4 @@
+import { artistIdentity } from "./artwork-identity";
 import { artworkArtistDisplayName } from "./artist-display";
 import { resolveTitle } from "./artworks";
 import { valueRevealNumericContext } from "./scaleComparison";
@@ -9,14 +10,15 @@ import {
   getArtworkValueReveal,
   summarizeVisitValue,
 } from "./valueReveal";
+import type { AppState } from "./app-state";
 import type { Artwork, Locale } from "./types";
+import { activeDuration } from "./visit-time";
 
 export interface VisitGameInput {
   locale: Locale;
+  /** Only a museum the visitor is known to be in; see AppState.museumRecord. */
   museumName: string | null;
-  museumCity: string | null;
-  startTime: number | null;
-  now: number;
+  activeMs: number;
   seenArtworks: Artwork[];
   favoriteIds: Set<string>;
   unlockedAchievements?: Record<string, number>;
@@ -54,7 +56,10 @@ export interface VisitValueMoment {
   kind: "reviewed_estimate" | "indicative_total" | "market_context" | "none";
   label: string;
   valueText: string;
-  trophyText?: string;
+  /** Millions of EUR, for totals only: what the comparison is based on. */
+  range?: { low: number; high: number };
+  /** Said whenever some works have no usable estimate. */
+  coverage?: string;
   subtitle: string;
   artwork: Artwork | null;
   aggregateEligible: boolean;
@@ -65,8 +70,6 @@ export interface VisitRecapHighlights {
   heroArtwork: Artwork | null;
   valueMoment: VisitValueMoment;
   topAchievement: VisitAchievement | null;
-  mostRepresentedArtist: string | null;
-  mostExploredPeriod: string | null;
 }
 
 export interface VisitGameSummary {
@@ -80,9 +83,31 @@ export interface VisitGameSummary {
   recap: VisitRecapHighlights;
 }
 
-type PeriodKey = "renaissance" | "impressionist" | "modern" | "ancient" | "medieval";
+type PeriodKey = "renaissance" | "impressionist";
 
-const UNKNOWN_ARTIST = new Set(["", "unknown artist", "artiste inconnu", "未知艺术家", "unknown"]);
+/** The visit summary for the stored visit, the same on every screen. */
+export function visitGame(state: AppState, seenArtworks: Artwork[], now = state.lastActivityAt || 0): VisitGameSummary {
+  return buildVisitGame({
+    locale: state.locale,
+    museumName: state.museumRecord?.name || null,
+    activeMs: activeDuration(state, now),
+    seenArtworks,
+    favoriteIds: state.favorites,
+    unlockedAchievements: state.unlockedAchievements,
+  });
+}
+
+const ACHIEVEMENT_ICONS: Record<string, string> = {
+  billion_euro_visitor: "€", ten_masterpieces: "◆", impressionist_trail: "I", renaissance_explorer: "R", artist_explorer: "✦", curious_eye: "◐",
+  museum_explorer: "E", art_explorer: "A", market_giant: "M", deep_dive: "◌", new_favorite: "♥", first_discovery: "◎",
+};
+
+/** Achievements earned on earlier visits, the most telling first. */
+export function achievementsById(ids: string[], locale: Locale): VisitAchievement[] {
+  return Object.keys(ACHIEVEMENT_ICONS).filter((id) => ids.includes(id)).map((id) => ({
+    id, icon: ACHIEVEMENT_ICONS[id], title: achievementTitle(id, locale), description: achievementDescription(id, locale), unlocked: true, unlockedAt: null,
+  }));
+}
 
 export function buildVisitGame(input: VisitGameInput): VisitGameSummary {
   const metrics = buildMetrics(input);
@@ -101,25 +126,8 @@ export function buildVisitGame(input: VisitGameInput): VisitGameSummary {
     achievements,
     completedMissionIds,
     unlockedAchievementIds,
-    recap: buildRecapHighlights(input, metrics, achievements, periodCounts),
+    recap: buildRecapHighlights(input, achievements),
   };
-}
-
-export function visitDisplayMuseumName(museumName: string | null | undefined, locale: Locale): string {
-  return museumName || (locale === "fr" ? "votre musée" : locale === "zh-Hans" ? "您的博物馆" : "your museum");
-}
-
-export function visitHeadline(museumName: string | null | undefined, locale: Locale, shortVisit = false): string {
-  const museum = visitHeadlineMuseumName(museumName, locale);
-  if (locale === "fr") return shortVisit ? `MA DÉCOUVERTE AU ${museum}` : `MA VISITE AU ${museum}`;
-  if (locale === "zh-Hans") return shortVisit ? `我的${museum}发现` : `我的${museum}参观`;
-  return shortVisit ? `MY ${museum.toUpperCase()} DISCOVERY` : `MY ${museum.toUpperCase()} VISIT`;
-}
-
-function visitHeadlineMuseumName(museumName: string | null | undefined, locale: Locale): string {
-  const museum = visitDisplayMuseumName(museumName, locale);
-  if (/musée\s+du\s+louvre|louvre/i.test(museum)) return locale === "zh-Hans" ? "卢浮宫" : "Louvre";
-  return museum;
 }
 
 export function formatDuration(minutes: number, locale: Locale): string {
@@ -134,21 +142,26 @@ export function formatDuration(minutes: number, locale: Locale): string {
   return `${safe}m`;
 }
 
-export function artistKey(artwork: Artwork, locale: Locale): string | null {
-  const artist = artworkArtistDisplayName(artwork, locale).trim();
-  if (UNKNOWN_ARTIST.has(artist.toLowerCase())) return null;
-  return artist;
+function artistName(artwork: Artwork, locale: Locale): string | null {
+  return artistIdentity(artwork.artist) ? artworkArtistDisplayName(artwork, locale) : null;
+}
+
+export function valueCoverage(valued: number, total: number, locale: Locale): string | undefined {
+  if (valued >= total) return undefined;
+  if (locale === "fr") return `Estimation disponible pour ${valued} œuvre${valued === 1 ? "" : "s"} sur ${total}`;
+  if (locale === "zh-Hans") return `${total}件作品中有${valued}件有估值`;
+  return `Estimates available for ${valued} of ${total} works`;
 }
 
 function buildMetrics(input: VisitGameInput): VisitMetricSummary {
-  const uniqueArtists = new Set(input.seenArtworks.map((a) => artistKey(a, input.locale)).filter((v): v is string => !!v));
-  const durationMinutes = input.startTime ? Math.max(1, Math.round((input.now - input.startTime) / 60000)) : 1;
+  const uniqueArtists = new Set(input.seenArtworks.map((a) => artistIdentity(a.artist)).filter(Boolean));
+  const durationMinutes = Math.max(1, Math.round(input.activeMs / 60000));
   return {
     artworksCount: input.seenArtworks.length,
     artistsCount: uniqueArtists.size,
     durationMinutes,
     durationLabel: formatDuration(durationMinutes, input.locale),
-    favoriteCount: input.favoriteIds.size,
+    favoriteCount: input.seenArtworks.filter((a) => input.favoriteIds.has(a.id)).length,
     curatedCount: input.seenArtworks.filter((a) => isFullCurated(a)).length,
   };
 }
@@ -187,29 +200,28 @@ function buildMissions(
 }
 
 function buildAchievements(input: VisitGameInput, metrics: VisitMetricSummary, periodCounts: Record<PeriodKey, number>): VisitAchievement[] {
-  const summary = summarizeVisitValue(input.seenArtworks);
+  const summary = summarizeVisitValue(inEuros(input.seenArtworks));
   const biggest = findBiggestMarketContext(input.seenArtworks, input.locale);
   const defs = [
     achievement("first_discovery", "◎", "First Discovery", "First artwork added.", metrics.artworksCount >= 1),
     achievement("curious_eye", "◐", "Curious Eye", "You discovered 5 artworks.", metrics.artworksCount >= 5),
-    achievement("ten_masterpieces", "◆", "10 Masterpieces", "You discovered 10 artworks.", metrics.artworksCount >= 10),
+    achievement("ten_masterpieces", "◆", "Ten Discoveries", "You discovered 10 artworks.", metrics.artworksCount >= 10),
     achievement("artist_explorer", "✦", "Artist Explorer", "You met 5 different artists.", metrics.artistsCount >= 5),
     achievement("new_favorite", "♥", "New Favorite", "You chose a favorite artwork.", metrics.favoriteCount >= 1),
     achievement("renaissance_explorer", "R", "Renaissance Explorer", "You found 5 Renaissance works.", periodCounts.renaissance >= 5),
     achievement("impressionist_trail", "I", "Impressionist Trail", "You followed 5 Impressionist or modern works.", periodCounts.impressionist >= 5),
-    achievement("deep_dive", "◌", "Deep Dive", "You spent meaningful time exploring.", metrics.durationMinutes >= 30 || metrics.artworksCount >= 5),
+    achievement("deep_dive", "◌", "Deep Dive", "You explored for 30 minutes.", metrics.durationMinutes >= 30),
     achievement("billion_euro_visitor", "€", "Billion Euro Visitor", "Your ELYIO indicative total starts above €1B.", summary.hasIndicativeValue && summary.indicativeValueLow >= 1000),
-    achievement("market_giant", "M", "Market Giant", "You encountered a nine-figure market benchmark.", Math.max(biggest?.amountMillions ?? 0, summary.indicativeValueHigh) >= 100),
-    achievement("museum_explorer", "E", "Museum Explorer", "You built a real museum visit.", metrics.artworksCount >= 3),
+    achievement("market_giant", "M", "Market Giant", "You encountered a nine-figure market benchmark.", (biggest?.amountMillions ?? 0) >= 100),
+    achievement("art_explorer", "A", "Art Explorer", "You discovered 3 artworks.", metrics.artworksCount >= 3),
+    achievement("museum_explorer", "E", "Museum Explorer", "You discovered 3 artworks in one museum.", !!input.museumName && metrics.artworksCount >= 3),
   ];
   return defs.map((a) => localizeAchievement(a, input.locale, input.unlockedAchievements?.[a.id] ?? null));
 }
 
 function buildRecapHighlights(
   input: VisitGameInput,
-  metrics: VisitMetricSummary,
-  achievements: VisitAchievement[],
-  periodCounts: Record<PeriodKey, number>
+  achievements: VisitAchievement[]
 ): VisitRecapHighlights {
   const favoriteArtwork = latestFavorite(input.seenArtworks, input.favoriteIds);
   const valueMoment = buildValueMoment(input.seenArtworks, input.locale);
@@ -220,21 +232,31 @@ function buildRecapHighlights(
     || achievements.find((a) => a.unlocked && a.id === "artist_explorer")
     || achievements.find((a) => a.unlocked && a.id === "curious_eye")
     || achievements.find((a) => a.unlocked && a.id === "museum_explorer")
+    || achievements.find((a) => a.unlocked && a.id === "art_explorer")
     || achievements.find((a) => a.unlocked && a.id === "market_giant")
     || achievements.find((a) => a.unlocked)
     || null;
   return {
     favoriteArtwork,
-    heroArtwork: favoriteArtwork || valueMoment.artwork || input.seenArtworks[0] || null,
+    heroArtwork: favoriteArtwork || highlight(valueMoment.artwork, input.seenArtworks),
     valueMoment,
     topAchievement: achievement,
-    mostRepresentedArtist: mostRepresentedArtist(input.seenArtworks, input.locale),
-    mostExploredPeriod: topPeriod(periodCounts, input.locale),
   };
 }
 
+/** Amounts in different currencies cannot be added; estimates are in euros. */
+function inEuros(artworks: Artwork[]): Artwork[] {
+  return artworks.filter((artwork) => (getIndicativeEligibleValue(artwork)?.currency ?? "EUR") === "EUR");
+}
+
+/** The most valued work; explicit works are shown only if chosen as favorite. */
+function highlight(mostValued: Artwork | null, artworks: Artwork[]): Artwork | null {
+  const open = artworks.filter((artwork) => !artwork.kidsModeExcluded);
+  return (mostValued && !mostValued.kidsModeExcluded ? mostValued : open[0]) || mostValued || artworks[0] || null;
+}
+
 function buildValueMoment(artworks: Artwork[], locale: Locale): VisitValueMoment {
-  const summary = summarizeVisitValue(artworks);
+  const summary = summarizeVisitValue(inEuros(artworks));
   if (summary.hasIndicativeValue) {
     return {
       kind: "indicative_total",
@@ -244,7 +266,8 @@ function buildValueMoment(artworks: Artwork[], locale: Locale): VisitValueMoment
         high: summary.indicativeValueHigh,
         currency: summary.indicativeValueCurrency,
       }),
-      trophyText: formatTrophyValue(summary.indicativeValueLow, summary.indicativeValueHigh, summary.indicativeValueCurrency),
+      range: { low: summary.indicativeValueLow, high: summary.indicativeValueHigh },
+      coverage: valueCoverage(summary.indicativeValueArtworkCount, artworks.length, locale),
       subtitle: valueSubtitle("indicative_total", locale),
       artwork: getMostIndicativeArtwork(artworks),
       aggregateEligible: true,
@@ -259,7 +282,6 @@ function buildValueMoment(artworks: Artwork[], locale: Locale): VisitValueMoment
         high: summary.estimatedValueHigh,
         currency: summary.estimatedValueCurrency,
       }),
-      trophyText: formatTrophyValue(summary.estimatedValueLow, summary.estimatedValueHigh, summary.estimatedValueCurrency),
       subtitle: valueSubtitle("reviewed_estimate", locale),
       artwork: getMostAggregateArtwork(artworks),
       aggregateEligible: true,
@@ -286,16 +308,6 @@ function buildValueMoment(artworks: Artwork[], locale: Locale): VisitValueMoment
   };
 }
 
-function formatTrophyValue(lowMillions: number, highMillions: number, currency: string): string {
-  const midpoint = (lowMillions + highMillions) / 2;
-  const prefix = currency === "EUR" ? "€" : `${currency} `;
-  if (!Number.isFinite(midpoint) || midpoint <= 0) return "";
-  if (midpoint >= 1000) return `${prefix}${Number((midpoint / 1000).toFixed(midpoint >= 9500 ? 0 : 1)).toString().replace(/\.0$/, "")}B`;
-  if (midpoint >= 100) return `${prefix}${Math.round(midpoint / 10) * 10}M`;
-  if (midpoint >= 10) return `${prefix}${Math.round(midpoint)}M`;
-  return `${prefix}${Number(midpoint.toFixed(1))}M`;
-}
-
 function findBiggestMarketContext(artworks: Artwork[], locale: Locale): { amountMillions: number; valueText: string; subtitle: string; artwork: Artwork } | null {
   let best: { amountMillions: number; valueText: string; subtitle: string; artwork: Artwork } | null = null;
   for (const artwork of artworks) {
@@ -304,7 +316,7 @@ function findBiggestMarketContext(artworks: Artwork[], locale: Locale): { amount
     const numeric = valueRevealNumericContext(reveal);
     if (!numeric) continue;
     const valueText = formatValueRevealHeadline(reveal, locale);
-    const artist = artistKey(artwork, locale) || resolveTitle(artwork, locale);
+    const artist = artistName(artwork, locale) || resolveTitle(artwork, locale);
     const subtitle = reveal.mode === "MARKET_CONTEXT"
       ? marketSubtitle(artist, locale)
       : beyondSubtitle(artist, locale);
@@ -372,17 +384,16 @@ function localizeAchievement(achievement: VisitAchievement, locale: Locale, unlo
   };
 }
 
+// A movement is credited only for its well-known artists. Dates and free text
+// are not proof: a 1550 object is not necessarily a Renaissance work.
+const MOVEMENTS: Record<PeriodKey, Set<string>> = {
+  renaissance: new Set(["vinci", "raphael", "sanzio", "michelangelo", "buonarroti", "ange", "francesca", "titian", "titien", "tiziano", "botticelli", "bellini", "mantegna", "giorgione", "veronese", "tintoretto", "tintoret", "correggio", "correge", "ghirlandaio", "uccello", "angelico", "lippi", "perugino", "perugin", "messina", "cranach", "durer", "holbein", "eyck", "weyden", "memling", "bosch", "metsys", "bruegel", "donatello", "verrocchio", "clouet", "goujon", "pontormo", "bronzino"]),
+  impressionist: new Set(["monet", "renoir", "degas", "pissarro", "sisley", "morisot", "cassatt", "caillebotte", "bazille", "guillaumin", "cezanne", "gauguin", "gogh", "seurat", "signac", "lautrec"]),
+};
+
 function countPeriods(artworks: Artwork[]): Record<PeriodKey, number> {
-  const counts: Record<PeriodKey, number> = { renaissance: 0, impressionist: 0, modern: 0, ancient: 0, medieval: 0 };
-  for (const artwork of artworks) {
-    const text = searchText(artwork);
-    if (/(renaissance|léonard|leonardo|titian|tiziano|raphael|antonello|xvie|xvi|15[0-9]{2}|16[0-2][0-9])/.test(text)) counts.renaissance += 1;
-    if (/(impression|post-impression|monet|renoir|degas|cézanne|cezanne|gauguin|manet|van gogh|seurat|pissarro|morisot|sisley)/.test(text)) counts.impressionist += 1;
-    if (/(picasso|moderne|modern|cubis|xxe|xx|19[0-9]{2})/.test(text)) counts.modern += 1;
-    if (/(egypt|roman|greek|antiqu|dynasty|pharaoh|bce|av\\. j\\.-c|avant jésus|古埃及|古希腊|古罗马)/.test(text)) counts.ancient += 1;
-    if (/(medieval|moyen âge|gothic|romanesk|xii|xiii|xiv|中世纪)/.test(text)) counts.medieval += 1;
-  }
-  return counts;
+  const count = (period: PeriodKey) => artworks.filter((artwork) => MOVEMENTS[period].has(artistIdentity(artwork.artist) || "")).length;
+  return { renaissance: count("renaissance"), impressionist: count("impressionist") };
 }
 
 function countCategories(artworks: Artwork[]): Record<string, number> {
@@ -418,52 +429,11 @@ function searchText(artwork: Artwork): string {
   ].filter(Boolean).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-function mostRepresentedArtist(artworks: Artwork[], locale: Locale): string | null {
-  const counts = new Map<string, number>();
-  for (const artwork of artworks) {
-    const artist = artistKey(artwork, locale);
-    if (!artist) continue;
-    counts.set(artist, (counts.get(artist) || 0) + 1);
-  }
-  let best: string | null = null;
-  let bestCount = 1;
-  for (const [artist, count] of counts) {
-    if (count > bestCount) {
-      best = artist;
-      bestCount = count;
-    }
-  }
-  return best;
-}
-
-function topPeriod(counts: Record<PeriodKey, number>, locale: Locale): string | null {
-  let best: PeriodKey | null = null;
-  let bestCount = 1;
-  for (const [period, count] of Object.entries(counts) as Array<[PeriodKey, number]>) {
-    if (count > bestCount) {
-      best = period;
-      bestCount = count;
-    }
-  }
-  return best ? periodLabel(best, locale) : null;
-}
-
-function periodLabel(period: PeriodKey, locale: Locale): string {
-  const labels: Record<PeriodKey, Record<Locale, string>> = {
-    renaissance: { en: "Renaissance", fr: "Renaissance", "zh-Hans": "文艺复兴" },
-    impressionist: { en: "Impressionist", fr: "impressionniste", "zh-Hans": "印象派" },
-    modern: { en: "modern", fr: "moderne", "zh-Hans": "现代艺术" },
-    ancient: { en: "ancient", fr: "antique", "zh-Hans": "古代艺术" },
-    medieval: { en: "medieval", fr: "médiévale", "zh-Hans": "中世纪" },
-  };
-  return labels[period][locale];
-}
-
 function missionTitle(id: string, locale: Locale): string {
   const map: Record<string, Record<Locale, string>> = {
     scan_3: { en: "Discover 3 artworks", fr: "Découvrez 3 œuvres", "zh-Hans": "发现3件作品" },
     scan_5: { en: "Curious Eye", fr: "Regard curieux", "zh-Hans": "好奇之眼" },
-    scan_10: { en: "10 Masterpieces", fr: "10 chefs-d'œuvre", "zh-Hans": "10件杰作" },
+    scan_10: { en: "Ten Discoveries", fr: "Dix découvertes", "zh-Hans": "十件发现" },
     unique_artists_3: { en: "Meet 3 artists", fr: "Rencontrez 3 artistes", "zh-Hans": "认识3位艺术家" },
     unique_artists_5: { en: "Artist Explorer", fr: "Explorateur d'artistes", "zh-Hans": "艺术家探索者" },
     favorite_1: { en: "Choose a favorite", fr: "Choisissez un favori", "zh-Hans": "选出最喜欢的一件" },
@@ -497,7 +467,7 @@ function achievementTitle(id: string, locale: Locale): string {
   const map: Record<string, Record<Locale, string>> = {
     first_discovery: { en: "First Discovery", fr: "Première découverte", "zh-Hans": "第一件发现" },
     curious_eye: { en: "Curious Eye", fr: "Regard curieux", "zh-Hans": "好奇之眼" },
-    ten_masterpieces: { en: "10 Masterpieces", fr: "10 chefs-d'œuvre", "zh-Hans": "10件杰作" },
+    ten_masterpieces: { en: "Ten Discoveries", fr: "Dix découvertes", "zh-Hans": "十件发现" },
     artist_explorer: { en: "Artist Explorer", fr: "Explorateur d'artistes", "zh-Hans": "艺术家探索者" },
     new_favorite: { en: "New Favorite", fr: "Nouveau favori", "zh-Hans": "新的最爱" },
     renaissance_explorer: { en: "Renaissance Explorer", fr: "Explorateur Renaissance", "zh-Hans": "文艺复兴探索者" },
@@ -505,6 +475,7 @@ function achievementTitle(id: string, locale: Locale): string {
     deep_dive: { en: "Deep Dive", fr: "Immersion", "zh-Hans": "深度探索" },
     billion_euro_visitor: { en: "Billion Euro Visitor", fr: "Visiteur milliardaire", "zh-Hans": "十亿欧元访客" },
     market_giant: { en: "Market Giant", fr: "Géant du marché", "zh-Hans": "市场巨作" },
+    art_explorer: { en: "Art Explorer", fr: "Explorateur d'art", "zh-Hans": "艺术探索者" },
     museum_explorer: { en: "Museum Explorer", fr: "Explorateur du musée", "zh-Hans": "博物馆探索者" },
   };
   return map[id]?.[locale] || map[id]?.en || id;
@@ -517,21 +488,22 @@ function achievementDescription(id: string, locale: Locale): string {
     ten_masterpieces: { en: "You discovered 10 artworks.", fr: "Vous avez découvert 10 œuvres.", "zh-Hans": "你发现了10件作品。" },
     artist_explorer: { en: "You met 5 different artists.", fr: "Vous avez rencontré 5 artistes différents.", "zh-Hans": "你认识了5位不同艺术家。" },
     new_favorite: { en: "You chose a work to remember.", fr: "Vous avez choisi une œuvre à retenir.", "zh-Hans": "你选出了一件值得记住的作品。" },
-    renaissance_explorer: { en: "You followed 5 Renaissance works.", fr: "Vous avez suivi 5 œuvres Renaissance.", "zh-Hans": "你看了5件文艺复兴作品。" },
-    impressionist_trail: { en: "You followed 5 Impressionist or modern works.", fr: "Vous avez suivi 5 œuvres impressionnistes ou modernes.", "zh-Hans": "你看了5件印象派或现代作品。" },
-    deep_dive: { en: "You spent meaningful time exploring.", fr: "Vous avez vraiment pris le temps d'explorer.", "zh-Hans": "你认真探索了一段时间。" },
-    billion_euro_visitor: { en: "Your reviewed range crossed €1B.", fr: "Votre fourchette évaluée dépasse 1 Md€.", "zh-Hans": "你的已评估区间超过10亿欧元。" },
+    renaissance_explorer: { en: "You found 5 works by Renaissance artists.", fr: "Vous avez trouvé 5 œuvres d'artistes de la Renaissance.", "zh-Hans": "你发现了5件文艺复兴艺术家的作品。" },
+    impressionist_trail: { en: "You found 5 works by Impressionist or Post-Impressionist artists.", fr: "Vous avez trouvé 5 œuvres d'artistes impressionnistes ou postimpressionnistes.", "zh-Hans": "你发现了5件印象派或后印象派艺术家的作品。" },
+    deep_dive: { en: "You explored for 30 minutes.", fr: "Vous avez exploré pendant 30 minutes.", "zh-Hans": "你探索了30分钟。" },
+    billion_euro_visitor: { en: "The lower end of your indicative total passed €1B.", fr: "Le bas de votre total indicatif dépasse 1 Md€.", "zh-Hans": "你的参考总值下限超过10亿欧元。" },
     market_giant: { en: "You encountered a nine-figure market benchmark.", fr: "Vous avez croisé un repère de marché à neuf chiffres.", "zh-Hans": "你遇见了九位数级别的市场参照。" },
-    museum_explorer: { en: "You built a real museum visit.", fr: "Vous avez construit une vraie visite.", "zh-Hans": "你完成了一次真正的博物馆参观。" },
+    art_explorer: { en: "You discovered 3 artworks.", fr: "Vous avez découvert 3 œuvres.", "zh-Hans": "你发现了3件作品。" },
+    museum_explorer: { en: "You discovered 3 artworks in one museum.", fr: "Vous avez découvert 3 œuvres dans un même musée.", "zh-Hans": "你在同一家博物馆发现了3件作品。" },
   };
   return map[id]?.[locale] || map[id]?.en || "";
 }
 
 function valueLabel(kind: VisitValueMoment["kind"], locale: Locale): string {
   if (kind === "indicative_total") {
-    if (locale === "fr") return "VALEUR TOTALE VUE";
-    if (locale === "zh-Hans") return "已观看估计总值";
-    return "TOTAL VALUE VIEWED";
+    if (locale === "fr") return "ESTIMATION INDICATIVE TOTALE";
+    if (locale === "zh-Hans") return "参考估值总计";
+    return "INDICATIVE TOTAL ESTIMATE";
   }
   if (kind === "reviewed_estimate") {
     if (locale === "fr") return "FOURCHETTE ÉVALUÉE RENCONTRÉE";

@@ -12,9 +12,12 @@ import CameraScreen from "@/components/screens/CameraScreen";
 import CardScreen from "@/components/screens/CardScreen";
 import UncatalogedCardScreen from "@/components/screens/UncatalogedCardScreen";
 import ProgressScreen from "@/components/screens/ProgressScreen";
+import JourneyScreen from "@/components/screens/JourneyScreen";
 import RecapScreen from "@/components/screens/RecapScreen";
 import DesktopShell from "@/components/desktop/DesktopShell";
 import VisitToast from "@/components/ui/VisitToast";
+import { museumRecord } from "@/lib/art-journey";
+import type { Museum } from "@/lib/api";
 import type { Artwork } from "@/lib/types";
 
 // The real, working ELYIO app — state-machine driven, talks to the existing
@@ -43,6 +46,7 @@ function AppScreens({
           seenArtworks={seenArtworks}
           onStartVisit={actions.startVisit}
           onSetLocale={actions.setLocale}
+          onOpenJourney={() => actions.goto("journey")}
         />
       )}
       {state.screen === "camera" && (
@@ -85,17 +89,33 @@ function AppScreens({
           onBack={() => actions.goto("camera")}
           onContinueScanning={() => actions.goto("camera")}
           onCompleteVisit={actions.completeVisit}
+          onOpenJourney={() => actions.goto("journey")}
         />
       )}
       {state.screen === "recap" && (
-        <RecapScreen state={state} seenArtworks={seenArtworks} onNewVisit={actions.newVisit} />
+        <RecapScreen
+          state={state}
+          seenArtworks={seenArtworks}
+          onBack={() => actions.goto(state.visitStarted ? "progress" : "home")}
+          onNewVisit={actions.newVisit}
+          onOpenJourney={() => actions.goto("journey")}
+        />
       )}
-      <VisitToast
+      {state.screen === "journey" && (
+        <JourneyScreen
+          state={state}
+          seenArtworks={seenArtworks}
+          onBack={() => actions.goto(!state.visitStarted ? "home" : !seenArtworks.length ? "camera" : state.completedAt ? "recap" : "progress")}
+          onScan={() => actions.goto(state.visitStarted ? "camera" : "home")}
+        />
+      )}
+      {/* The recap shows the same achievements itself. */}
+      {state.screen !== "recap" && state.screen !== "journey" && <VisitToast
         state={state}
         seenArtworks={seenArtworks}
         onDismissAchievement={actions.dismissAchievementToast}
         onDismissMission={actions.dismissMissionToast}
-      />
+      />}
     </>
   );
 }
@@ -126,6 +146,7 @@ export default function ElyioApp({
   const detection = useMuseumDetection({ enabled: directToScanner });
   const startingVisit = useRef(false);
   const entryTracked = useRef(false);
+  const appliedMuseum = useRef<Museum | null>(null);
 
   useEffect(() => {
     if (!window.history.state?.elyioScreen) {
@@ -133,7 +154,7 @@ export default function ElyioApp({
     }
     const onPopState = (event: PopStateEvent) => {
       const screen = event.state?.elyioScreen;
-      if (screen === "home" || screen === "camera" || screen === "card" || screen === "progress" || screen === "recap") {
+      if (screen === "home" || screen === "camera" || screen === "card" || screen === "progress" || screen === "recap" || screen === "journey") {
         actions.restoreScreen(screen);
       }
     };
@@ -144,14 +165,17 @@ export default function ElyioApp({
   useEffect(() => {
     if (!directToScanner || state.visitStarted || startingVisit.current) return;
     startingVisit.current = true;
-    void actions.startVisit(detection.museum?.id, detection.museum?.name, detection.museum?.city || detection.museum?.region || null);
+    void actions.startVisit(detection.museum?.id, detection.museum?.name, detection.museum?.city || detection.museum?.region || null, museumRecord(detection.museum));
   }, [actions, detection.museum, directToScanner, state.visitStarted]);
 
   useEffect(() => {
     if (!directToScanner || !state.visitStarted || !detection.museum || detection.status !== "detected") return;
-    if (state.museumId === detection.museum.id) return;
-    actions.setMuseumContext(detection.museum.id, detection.museum.name, detection.museum.city || detection.museum.region || null);
-  }, [actions, detection.museum, detection.status, directToScanner, state.museumId, state.visitStarted]);
+    // One position fix is applied once: after "New visit" it may be outdated.
+    if (appliedMuseum.current === detection.museum) return;
+    appliedMuseum.current = detection.museum;
+    if (state.museumRecord?.id === detection.museum.id) return;
+    actions.setMuseumContext(museumRecord(detection.museum)!, detection.museum.city || detection.museum.region || null);
+  }, [actions, detection.museum, detection.status, directToScanner, state.museumRecord, state.visitStarted]);
 
   useEffect(() => {
     // Once per page load: restoring a stored visit changes the locale, which
@@ -224,14 +248,14 @@ export default function ElyioApp({
               frame). One CameraScreen instance now survives that
               transition untouched. */}
           {screens}
-          {directToScanner && state.visitStarted && !state.museumId && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museum.id, museum.name, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
+          {directToScanner && state.visitStarted && !state.museumRecord && (state.screen === "camera" || state.screen === "card") && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museumRecord(museum)!, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
         </div>
       </div>
     </main>
   );
 }
 
-function OptionalMuseumPicker({ locale, museums, onSelect }: { locale: Locale; museums: Array<{ id: string; name: string; city?: string | null; region?: string | null }>; onSelect: (museum: { id: string; name: string; city?: string | null; region?: string | null }) => void }) {
+function OptionalMuseumPicker({ locale, museums, onSelect }: { locale: Locale; museums: Museum[]; onSelect: (museum: Museum) => void }) {
   const [open, setOpen] = useState(false);
   const label = locale === "fr" ? "Musée non détecté · Choisir un musée" : locale === "zh-Hans" ? "未检测到博物馆 · 选择博物馆" : "Museum not detected · Choose museum";
   return <div className="absolute left-3 right-3 top-3 z-30"><button type="button" className="rounded-full bg-black/65 px-3 py-2 text-xs text-white backdrop-blur" onClick={() => setOpen((value) => !value)}>{label}</button>{open && <div className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-black/85 p-2">{museums.map((museum) => <button key={museum.id} type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm text-white hover:bg-white/10" onClick={() => { onSelect(museum); setOpen(false); }}>{museum.name}</button>)}</div>}</div>;
