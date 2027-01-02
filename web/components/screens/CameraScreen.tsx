@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, X } from "lucide-react";
 import { haptics } from "@/lib/haptics";
 import { tt } from "@/lib/i18n";
+import { CameraCancelled, openRearCamera } from "@/lib/camera";
 import type { AppState } from "@/lib/app-state";
 
 // "02 CAMERA" — bg/guide/shutter classNames mined from the HTML reference.
@@ -16,6 +17,12 @@ import type { AppState } from "@/lib/app-state";
 // running continuously, which is out of scope); capture is still a manual
 // shutter tap, exactly like the old frontend. Flagged in the README as a
 // label without behavior behind it, not silently implied as real.
+const CAMERA_MESSAGES: Record<AppState["locale"], { denied: string; unavailable: string; retry: string }> = {
+  en: { denied: "Camera access is off. Allow the camera for elyio.co in your browser settings, then try again.", unavailable: "The camera did not start. Another app may be using it.", retry: "Try again" },
+  fr: { denied: "L’accès à la caméra est désactivé. Autorisez la caméra pour elyio.co dans les réglages du navigateur, puis réessayez.", unavailable: "La caméra n’a pas démarré. Une autre application l’utilise peut-être.", retry: "Réessayer" },
+  "zh-Hans": { denied: "相机权限已关闭。请在浏览器设置中允许 elyio.co 使用相机，然后重试。", unavailable: "相机未能启动，可能正被其他应用使用。", retry: "重试" },
+};
+
 export default function CameraScreen({
   state,
   onCapture,
@@ -34,62 +41,68 @@ export default function CameraScreen({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hasCamera, setHasCamera] = useState(false);
+  const [cameraProblem, setCameraProblem] = useState<"denied" | "unavailable" | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [flashing, setFlashing] = useState(false);
 
   useEffect(() => {
     if (preview) return;
     let stream: MediaStream | null = null;
     let cancelled = false;
+    let acquiring = false;
     const video = videoRef.current;
 
     async function acquire() {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setHasCamera(false);
-        return;
-      }
-      let s: MediaStream;
+      if (acquiring || cancelled) return;
+      acquiring = true;
       try {
-        // `{ ideal: "environment" }`, not a bare/exact value -- some
-        // devices/browsers throw OverconstrainedError for an exact rear-lens
-        // request even when a usable camera exists. Fall back to any
-        // camera rather than leaving the scanner permanently dead.
-        s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-      } catch {
-        try {
-          s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } catch {
-          if (!cancelled) setHasCamera(false);
-          return;
+        const s = await openRearCamera(() => cancelled);
+        stream = s;
+        // videoRef is safe to use unconditionally now — the <video> element
+        // is always mounted (see render below), never conditionally swapped
+        // in after this resolves, which used to leave the ref null here.
+        if (video) {
+          video.srcObject = s;
+          const tryPlay = () => video.play().catch(() => {});
+          tryPlay();
+          // Some mobile browsers (notably iOS Safari) can reject the first
+          // play() call made immediately after srcObject assignment, before
+          // the track has actually negotiated a frame size. Retrying once
+          // metadata is known is a normal recovery step, not a redesign.
+          video.addEventListener("loadedmetadata", tryPlay, { once: true });
         }
+        // The phone can take the camera away (a call, another app).
+        s.getVideoTracks()[0]?.addEventListener("ended", resume, { once: true });
+        setHasCamera(true);
+        setCameraProblem(null);
+      } catch (error) {
+        if (cancelled || error instanceof CameraCancelled) return;
+        setHasCamera(false);
+        setCameraProblem((error as Error)?.name === "NotAllowedError" ? "denied" : "unavailable");
+      } finally {
+        acquiring = false;
       }
-      if (cancelled) {
-        s.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      stream = s;
-      // videoRef is safe to use unconditionally now — the <video> element
-      // is always mounted (see render below), never conditionally swapped
-      // in after this resolves, which used to leave the ref null here.
-      if (video) {
-        video.srcObject = s;
-        const tryPlay = () => video.play().catch(() => {});
-        tryPlay();
-        // Some mobile browsers (notably iOS Safari) can reject the first
-        // play() call made immediately after srcObject assignment, before
-        // the track has actually negotiated a frame size. Retrying once
-        // metadata is known is a normal recovery step, not a redesign.
-        video.addEventListener("loadedmetadata", tryPlay, { once: true });
-      }
-      setHasCamera(true);
+    }
+
+    // Returning to the page: restart a camera the system stopped meanwhile.
+    function resume() {
+      if (cancelled || !stream || document.visibilityState !== "visible") return;
+      if (stream.getVideoTracks()[0]?.readyState === "live") { void video?.play().catch(() => {}); return; }
+      stream.getTracks().forEach((t) => t.stop());
+      void acquire();
     }
 
     void acquire();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
 
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [preview]);
+  }, [preview, attempt]);
 
   useEffect(() => {
     haptics.detect();
@@ -211,6 +224,12 @@ export default function CameraScreen({
           style={scanning ? { animationDelay: "1.2s" } : undefined}
         />
         <div className="absolute inset-0 flex items-center justify-center">
+          {cameraProblem ? (
+            <div role="alert" className="mx-4 mt-4 self-start rounded-2xl bg-black/65 px-4 py-4 text-center text-[13px] leading-snug text-white backdrop-blur">
+              <p>{CAMERA_MESSAGES[state.locale][cameraProblem]}</p>
+              <button type="button" onClick={() => { setCameraProblem(null); setAttempt((n) => n + 1); }} className="mt-3 h-10 rounded-full bg-[#F5E6B8] px-5 font-semibold text-[#181714]">{CAMERA_MESSAGES[state.locale].retry}</button>
+            </div>
+          ) : (<>
           {scanning ? (
             <div className="relative w-[52px] h-[52px] flex items-center justify-center">
               <div className="absolute inset-0 rounded-full border-2 border-[#F5E6B8]/20" />
@@ -222,6 +241,7 @@ export default function CameraScreen({
               <div className="w-2 h-2 bg-white rounded-full" />
             </div>
           )}
+          </>)}
         </div>
       </div>
 
