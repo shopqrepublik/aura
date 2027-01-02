@@ -1,7 +1,7 @@
 # ELYIO marketing analytics and advertising readiness
 
-Status: implemented on branch `feat/marketing-analytics-readiness` (base `f836a42`), **not deployed**. Written 2027-01-02.
-No advertising platform is active, no campaign exists, and **no event delivery has been verified in production**. This is not a statement of production or advertising readiness; section 9 separates what was tested from what was not.
+Status: attribution and event semantics were released on 2027-01-02 (`83c838c`). The OpenAI pixel, the advertising choice and the Privacy disclosure were added afterwards on `feat/openai-pixel-activation`; see section 6.
+Sections 2, 9 and 10 record the first release as it was prepared. Meta and TikTok stay disabled. No campaign is created by this repository.
 
 ## 1. Architecture
 
@@ -108,7 +108,8 @@ Limit: before consent nothing is stored, so closing the tab, or reloading an unt
 | first recognition in a browser | derived, section 5 | – | derived | custom `first_artwork_recognized` | custom `first_artwork_recognized` | `first_artwork_recognized` |
 | recognition_failed | `recognition_failed`, `scan_failed` | – | `recognition_failed` | – | – | – |
 | story_viewed | `artwork_card_opened` | – | `story_viewed` | – | – | – |
-| comparison_set_viewed, comparison_surprise_clicked, second_scan_started, visit_completed, share_card_viewed, share_completed, share_saved | same name | – | same name (new) | – | – | – |
+| comparison_set_viewed, comparison_surprise_clicked, share_card_viewed, share_completed, share_saved | same name | – | same name | custom, same name | custom, same name | same name |
+| second_scan_started, visit_completed | same name | – | same name | – | – | – |
 
 AGENT also receives `session_started` and `visit_started`. Ad-platform columns apply only after activation (sections 6 and 7).
 
@@ -185,11 +186,11 @@ An SDK loads only if **all** hold: production build, valid Pixel ID, explicit ad
 | `NEXT_PUBLIC_BACKEND_URL` | Vercel | existing | ELYIO backend |
 | `NEXT_PUBLIC_ACQUISITION_URL` | Vercel | optional; default `https://agent.elyio.co/acquisition-api` | AGENT; also sets the CSP origin |
 | `ACQUISITION_S2S_SECRET` | Fly | existing (name confirmed) | Signs backend → AGENT |
-| `NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID` | Vercel | **new, leave empty** | OpenAI pixel |
-| `NEXT_PUBLIC_META_PIXEL_ID` | Vercel | **new, leave empty** | Meta pixel |
-| `NEXT_PUBLIC_TIKTOK_PIXEL_ID` | Vercel | **new, leave empty** | TikTok pixel |
+| `NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID` | Vercel, Production only | `CTZy4cUydwLK6aJeWLwDK9` (`ELYIO Web`) | OpenAI pixel |
+| `NEXT_PUBLIC_META_PIXEL_ID` | Vercel | **leave empty** | Meta pixel |
+| `NEXT_PUBLIC_TIKTOK_PIXEL_ID` | Vercel | **leave empty** | TikTok pixel |
 
-Releasing this change requires no new variable. `NEXT_PUBLIC_*` are build-time values: changing one requires a new Vercel build. Pixel IDs are public; API keys and secrets must never use this prefix.
+`NEXT_PUBLIC_*` are build-time values: changing one requires a new Vercel build. Pixel IDs are public; API keys and secrets must never use this prefix.
 
 Platforms receive the event name, an event ID and the page path. Artwork, museum, location, images, account data and recognition details are never passed. The SDKs themselves add ordinary browser data (page address, click ID, their own cookies, browser details).
 
@@ -199,13 +200,19 @@ Platforms receive the event name, an event ID and the page path. Artwork, museum
 - Never send to a platform: camera images or visitor photos, GPS coordinates, prompts or AI responses, tokens, emails, phone numbers, or raw recognition data.
 - Keep automatic advanced matching off on every platform. The code passes no customer data and disables Meta's automatic capture.
 - Withdrawal stops every loaded SDK, also when made in another tab.
+- The choice is an unticked box in the existing privacy panel, reachable later from the settings button. Accepting analytics without it refuses advertising; Decline refuses both.
+- The wording names OpenAI only. Extend it and the Privacy page before adding another platform: an existing permission does not cover a new recipient.
 
 ### OpenAI (ChatGPT Ads)
 
-Implements the documented [Measurement Pixel](https://developers.openai.com/ads/measurement-pixel): `page_viewed`, and custom events `begin_visit`, `artwork_recognized`, `first_artwork_recognized`.
+Implements the documented [Measurement Pixel](https://developers.openai.com/ads/measurement-pixel): `page_viewed`, and custom events `begin_visit`, `artwork_recognized`, `first_artwork_recognized`, and the comparison and sharing events. Custom format: `oaiq("measure", "custom", { type: "custom" }, { custom_event_name, event_id })`.
 
 - Checked against the real SDK 0.1.106 with its network mocked: payloads were accepted, and `__oppref` / `__obref` appeared only after the grant.
 - That SDK sent a diagnostic request **even with consent set to `false`**. Setting consent to false is therefore not enough; the SDK must not load at all before permission, which is how ELYIO works.
+- Consent is passed as `true` before `init`. Starting with `false` made the SDK delete `__oppref` on every page load, so later recognitions lost the ad click.
+- **Automatic advanced matching** is enabled for this pixel at OpenAI, and [Ads Manager offers a switch only to accounts in Japan](https://help.openai.com/en/articles/20001409-measuring-conversions-for-chatgpt-ads). With it, the real SDK sent the hash of an email typed into a form. ELYIO blocks the configuration request by leaving `bzrcdn.openai.com` out of `connect-src`; the SDK then keeps matching off and still delivers events. The blocked request in the browser console is expected. Re-check with `MARKETING_OPENAI_SDK` (see `test:marketing`) when OpenAI changes its SDK.
+- `first_artwork_recognized` is sent once per browser, for catalog and AI-only results, and not again after permission is withdrawn and renewed. It is the first recognition *with permission*: earlier ones are not reported.
+- Testing: Ads Manager → Conversions → Data sources → Test. A trusted QA token in the browser switches the pixel off. Test events still count in OpenAI's totals.
 - [Custom events cannot be optimization goals](https://developers.openai.com/ads/conversion-optimized-campaigns). Start with a **clicks** campaign and report `first_artwork_recognized` as the conversion. Do not relabel recognitions as leads or registrations to unlock conversion bidding.
 
 ### Meta
@@ -222,20 +229,14 @@ No tag added. GA4 receives `gclid`. Later: link Google Ads to GA4, import `artwo
 
 ## 7. Advertising activation blockers
 
-None of these is implemented in this change; each needs separate owner approval.
-
-1. **Separate advertising consent.** The banner asks only about Google Analytics. An advertising choice with withdrawal must be approved and connected to `setAdvertisingConsent()` in `web/lib/consent.ts`. Until then no pixel loads, even with an ID set.
-2. **Required Privacy disclosures.** The Privacy page does not mention advertising platforms, their cookies or `agent.elyio.co`. The banner names only Google Analytics, while the same consent also enables PostHog, first-party events and AGENT.
-3. **ELYIO OpenAI Pixel ID.** It does not exist yet. Do not reuse QRepublik or PXWARS.
-4. **GA4 automatic user-provided data collection.** The public tag for `G-GP3VEHLNE2` showed it enabled on 2027-01-01, including phone detection. Verify the setting in GA4 and turn it off.
-5. **Actual event delivery.** Receipt must be confirmed in OpenAI, Meta, TikTok, GA4, PostHog, the ELYIO backend and AGENT.
+For OpenAI: separate consent, Privacy disclosure, Pixel ID and GA4 user-provided data collection (off) are resolved. Meta and TikTok each still need a Pixel ID, an updated consent text and Privacy disclosure, and a delivery check.
 
 ### Pixel activation procedure
 
-Only after blockers 1 and 2 are closed:
+For a further platform, after its consent text and disclosure are live:
 
 1. Create the pixel.
-   - **OpenAI:** Ads Manager, account `QRepublic, INC`, conversions tab: new **web** Pixel ID `ELYIO Web`. Keep automatic advanced matching off. Create custom conversion events spelled exactly `first_artwork_recognized`, `artwork_recognized` and `begin_visit`.
+   - **OpenAI:** Ads Manager, account `QRepublic, INC`, conversions tab: new **web** Pixel ID `ELYIO Web`. Automatic advanced matching is blocked in code. Create custom conversion events spelled exactly `first_artwork_recognized`, `artwork_recognized` and `begin_visit`.
    - **Meta:** Events Manager: a separate web pixel for ELYIO, automatic advanced matching off. Create custom conversions from the same event names.
    - **TikTok:** Events Manager: a separate web pixel for ELYIO, automatic advanced matching off.
 2. Set the ID in Vercel for **Preview** only and build a preview.
@@ -321,10 +322,7 @@ Each part can be rolled back alone. There is no schema to revert, and the extra 
 
 ## 11. Remaining owner actions
 
-1. Approve merging and deploying, after the AGENT deduplication check.
-2. Approve the advertising-consent interface and wording.
-3. Approve the Privacy and banner disclosures.
-4. Create the ELYIO OpenAI Pixel ID and custom conversions; later the Meta and TikTok pixels.
-5. Apply the GA4 settings in section 8.
-6. Use UTM tags in every ad and in the Instagram and TikTok bio links.
-7. Approve the production smoke test and the delivery checks. Only then consider advertising spend.
+1. Ask OpenAI support (ads-support@openai.com) to disable automatic advanced matching for `ELYIO Web`, so that the code block is not the only protection.
+2. Later: create the Meta and TikTok pixels and approve their disclosures.
+3. Start with a clicks campaign and attach `First Artwork Recognized` as the reported conversion.
+4. Use UTM tags in every ad and in the Instagram and TikTok bio links.

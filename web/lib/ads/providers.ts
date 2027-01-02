@@ -7,7 +7,16 @@
 // Payloads are deliberately empty of visitor data: no artwork, museum,
 // location, image, account or recognition detail ever reaches a platform.
 
-export type AdEventName = "page_view" | "begin_visit" | "artwork_recognized" | "first_artwork_recognized";
+export type AdEventName =
+  | "page_view"
+  | "begin_visit"
+  | "artwork_recognized"
+  | "first_artwork_recognized"
+  | "comparison_set_viewed"
+  | "comparison_surprise_clicked"
+  | "share_card_viewed"
+  | "share_completed"
+  | "share_saved";
 
 export interface AdProvider {
   name: string;
@@ -50,8 +59,11 @@ function openai(pixelId: string): AdProvider {
         w.oaiq = queue;
         insertScript("https://bzrcdn.openai.com/sdk/oaiq.min.js");
       }
-      w.oaiq("consent", false);
-      // No `user` object: customer matching stays off.
+      // load() runs only after the visitor agreed. Do not start with `false`:
+      // the SDK then deletes its click-ID cookie on every page load.
+      w.oaiq("consent", true);
+      // No `user` object and no `debug`. Automatic matching is kept off by the
+      // CSP in next.config.ts.
       w.oaiq("init", { pixelId });
     },
     setConsent(granted) { adWindow().oaiq?.("consent", granted); },

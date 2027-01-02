@@ -87,7 +87,12 @@ interface EventOptions {
   entry?: boolean;
 }
 
-const AD_EVENTS = { begin_visit: true, artwork_recognized: true } as const;
+// Only the event name and ID reach an advertising platform, never `parameters`.
+const AD_EVENTS = {
+  begin_visit: true, artwork_recognized: true,
+  comparison_set_viewed: true, comparison_surprise_clicked: true,
+  share_card_viewed: true, share_completed: true, share_saved: true,
+} as const;
 const sentGoogleEvents = new Set<string>();
 
 export function trackGoogleEvent(event: GoogleEventName, parameters: GoogleEventParameters = {}, options: EventOptions = {}) {

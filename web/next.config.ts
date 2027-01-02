@@ -17,9 +17,14 @@ const SUPABASE_ORIGIN = "https://smjvufoavwmenodxcmlg.supabase.co";
 const ACQUISITION_ORIGIN = new URL(process.env.NEXT_PUBLIC_ACQUISITION_URL || "https://agent.elyio.co").origin;
 
 // An advertising platform is allowed only in a build that has its Pixel ID.
-// OpenAI's list is its documented CSP; Meta and TikTok use their SDK hosts.
+// OpenAI's list is its documented CSP without `connect-src bzrcdn.openai.com`.
+// That address only tells the SDK to enable automatic advanced matching, which
+// reads email addresses and phone numbers from forms. Ads Manager offers no
+// switch for it outside Japan; when the request is blocked, matching stays off
+// and events are still delivered. Do not add the host back.
+// Meta and TikTok use their SDK hosts.
 const AD_SOURCES = [
-  { id: process.env.NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID, script: "https://bzrcdn.openai.com", img: "https://bzr.openai.com", connect: "https://bzr.openai.com https://bzrcdn.openai.com" },
+  { id: process.env.NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID, script: "https://bzrcdn.openai.com", img: "https://bzr.openai.com", connect: "https://bzr.openai.com" },
   { id: process.env.NEXT_PUBLIC_META_PIXEL_ID, script: "https://connect.facebook.net", img: "https://www.facebook.com", connect: "https://www.facebook.com https://connect.facebook.net" },
   { id: process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID, script: "https://analytics.tiktok.com", img: "https://analytics.tiktok.com", connect: "https://analytics.tiktok.com" },
 ].filter((source) => source.id?.trim());
