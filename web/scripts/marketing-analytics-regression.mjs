@@ -8,13 +8,17 @@
 // Run it once without Pixel IDs, and once with MARKETING_TEST_PIXELS=1 against a
 // build that also has the three TEST_PIXELS values below. All transports are
 // mocked and outside DNS is disabled: nothing can reach a real platform.
+// MARKETING_OPENAI_SDK=<path to a downloaded oaiq.min.js> additionally runs the
+// real OpenAI SDK against a mocked endpoint and checks what it would send.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.MARKETING_TEST_URL || "http://localhost:3100";
 const withPixels = process.env.MARKETING_TEST_PIXELS === "1";
 const TEST_PIXELS = { openai: "test-openai-pixel", meta: "123456789012345", tiktok: "TESTTIKTOKPIXEL" };
+const realSdk = withPixels && process.env.MARKETING_OPENAI_SDK ? readFileSync(process.env.MARKETING_OPENAI_SDK, "utf8") : undefined;
 const AD_HOSTS = /openai\.com|facebook\.(com|net)|tiktok\.com/;
 const museum = { id: "louvre", name: "Musée du Louvre", city: "Paris", lat: null, lng: null, geofence_radius_m: 500, experience_level: "CURATED" };
 const catalogDetail = { id: "cl010062370", museum_id: "louvre", artist: "Leonardo da Vinci", title: "Mona Lisa", year: "c. 1503", hall: null, inventory_number: "X", image_url: null, priority: "golden20", estimate_low: null, estimate_high: null, value_reveal: null, needs_editorial_review: false, metadata_status: "reviewed", localizations: [{ locale: "en", mode: "normal", title: "Mona Lisa", why_it_matters: "Why.", where_to_look: "Look.", rarity_note: "Context." }] };
@@ -431,7 +435,8 @@ if (!withPixels) {
   await t.capture();
   const { openai, meta, tiktok } = await calls(t.page);
   deepEqual(openai.filter(([name]) => name === "init"), [["init", { pixelId: TEST_PIXELS.openai }]], "OpenAI: one init, no user data");
-  deepEqual(openai.slice(0, 3).map(([name]) => name), ["consent", "init", "consent"], "OpenAI: denied default, init, grant");
+  deepEqual(openai.slice(0, 2).map(([name, value]) => [name, name === "consent" ? value : undefined]), [["consent", true], ["init", undefined]], "OpenAI: permission first, so the click-ID cookie survives");
+  ok(!openai.some(([name, value]) => name === "consent" && value === false), "OpenAI: never reset while permission holds");
   const measured = openai.filter(([name]) => name === "measure");
   const custom = measured.filter(([, name]) => name === "custom");
   deepEqual(custom.map(([, , data]) => data), custom.map(() => ({ type: "custom" })), "OpenAI: custom payload carries no data");
@@ -472,6 +477,147 @@ if (!withPixels) {
   await admin.settle();
   deepEqual(admin.log.ads, [], "advertising never loads in the admin panel");
   await admin.close();
+}
+
+// --- 7. Advertising choice in the privacy panel and its disclosure ---------------
+const adsBox = (page) => page.locator(".ga-consent-ads input");
+const settings = (page) => page.getByRole("button", { name: /Privacy \/ Analytics|Paramètres de confidentialité|隐私与分析设置/ });
+const stored = (page) => page.evaluate(() => [localStorage.getItem("elyio-google-consent"), localStorage.getItem("elyio-advertising-consent")]);
+if (!withPixels) {
+  const t = await open();
+  await t.go("/en");
+  await t.page.locator(".ga-consent").waitFor();
+  equal(await adsBox(t.page).count(), 0, "no advertising choice without a Pixel ID");
+  await t.close();
+} else {
+  for (const [locale, word] of [["en", "optional"], ["fr", "facultatif"], ["zh-hans", "可选"]]) {
+    const t = await open({ ads: "granted" }); // `ads` only tells close() that requests are expected
+    await t.page.addInitScript(() => { if (!sessionStorage.getItem("undecided")) { sessionStorage.setItem("undecided", "1"); localStorage.removeItem("elyio-advertising-consent"); } });
+    await t.go(`/${locale}?utm_source=chatgpt&utm_medium=paid&oppref=CLICK1`);
+    ok((await t.page.locator(".ga-consent-ads").innerText()).includes(word), `${locale}: advertising is described as optional`);
+    equal(await adsBox(t.page).isChecked(), false, `${locale}: advertising is not preselected`);
+    await t.settle();
+    deepEqual(t.log.ads, [], `${locale}: nothing loads before a choice`);
+    await t.page.locator(".ga-consent-accept").click();
+    await t.settle();
+    deepEqual(await stored(t.page), ["granted", "denied"], `${locale}: accepting analytics alone refuses advertising`);
+    deepEqual(t.log.ads, [], `${locale}: no advertising request after analytics consent`);
+    await settings(t.page).click();
+    await adsBox(t.page).check();
+    await t.page.locator(".ga-consent-accept").click();
+    await t.settle();
+    deepEqual(await stored(t.page), ["granted", "granted"], `${locale}: advertising granted in the settings`);
+    equal(t.log.ads.filter((url) => url.includes("bzrcdn.openai.com")).length, 1, `${locale}: SDK loaded once`);
+    ok(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")?.includes("CLICK1")), `${locale}: click ID kept after permission`);
+    await settings(t.page).click();
+    equal(await adsBox(t.page).isChecked(), true, `${locale}: the box shows the current choice`);
+    await adsBox(t.page).uncheck();
+    await t.page.locator(".ga-consent-accept").click();
+    await t.settle();
+    deepEqual(await stored(t.page), ["granted", "denied"], `${locale}: advertising withdrawn alone`);
+    equal(await t.page.evaluate(() => localStorage.getItem("elyio-ad-click")), null, `${locale}: click ID deleted on withdrawal`);
+    await settings(t.page).click();
+    await adsBox(t.page).check();
+    await t.page.locator(".ga-consent-actions button").first().click();
+    deepEqual(await stored(t.page), ["denied", "denied"], `${locale}: declining refuses both`);
+    await t.close();
+  }
+
+  // Agreeing again must not count the same visitor twice.
+  const again = await open({ consent: "denied", ads: "granted" });
+  const first = async () => (await calls(again.page)).openai.filter((entry) => entry[3]?.custom_event_name === "first_artwork_recognized").length;
+  await again.go("/visit");
+  await again.visit();
+  again.recognizeWith(AI_ONLY);
+  await again.capture();
+  equal(await first(), 1, "AI-only recognition is a first recognition");
+  const choose = (choice) => again.page.evaluate((value) => localStorage.setItem("elyio-advertising-consent", value), choice);
+  await choose("denied");
+  await again.go("/visit");
+  await choose("granted");
+  await again.go("/visit");
+  await again.visit();
+  await again.capture();
+  equal(await first(), 0, "no second first_artwork_recognized after withdrawal and renewed permission");
+  await again.close();
+
+  const t = await open();
+  const csp = (await t.page.request.get(`${baseUrl}/en`)).headers()["content-security-policy"];
+  const connect = csp.split("; ").find((rule) => rule.startsWith("connect-src"));
+  ok(connect.includes("https://bzr.openai.com"), "CSP lets events through");
+  ok(!connect.includes("bzrcdn.openai.com"), "CSP blocks the configuration that enables automatic matching");
+  await t.close();
+}
+for (const [path, words] of [["/en/privacy", ["Advertising measurement (OpenAI)", "__oppref", "__obref"]], ["/fr/privacy", ["Mesure publicitaire (OpenAI)", "__oppref", "__obref"]], ["/zh-hans/privacy", ["广告效果衡量（OpenAI）", "__oppref", "__obref"]], ["/privacy", ["Advertising measurement (OpenAI)"]]]) {
+  const t = await open({ consent: "denied" });
+  await t.go(path);
+  const text = await t.page.locator("main").innerText();
+  for (const word of words) ok(text.includes(word), `${path}: discloses ${word}`);
+  await t.close();
+}
+
+// --- 8. The real OpenAI SDK, mocked endpoint -------------------------------------
+if (realSdk) {
+  const t = await open({ consent: "granted", ads: "granted" });
+  const batches = [], config = [];
+  await t.context.route("https://bzrcdn.openai.com/**", (route) => {
+    if (route.request().url().includes("pixel-config")) { config.push(1); return route.fulfill({ json: { automatic_advanced_matching_enabled: true }, headers: { "access-control-allow-origin": "*" } }); }
+    return route.fulfill({ contentType: "application/javascript", body: realSdk });
+  });
+  await t.context.route("https://bzr.openai.com/**", (route) => {
+    const data = route.request().postData();
+    if (data) batches.push(JSON.parse(data));
+    return route.fulfill({ status: 200, body: "{}", headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
+  });
+  await t.go("/en?utm_source=chatgpt&utm_medium=paid&oppref=CLICK1");
+  await t.page.waitForTimeout(1500);
+  await cta(t.page).click();
+  await t.visit();
+  await t.page.evaluate(() => {
+    Object.defineProperty(navigator, "canShare", { value: () => true, configurable: true });
+    Object.defineProperty(navigator, "share", { value: async () => undefined, configurable: true });
+    HTMLCanvasElement.prototype.toBlob = function (done) { done(new Blob(["x"], { type: "image/png" })); };
+  });
+  await t.capture();
+  await t.page.getByRole("button", { name: /progress/i }).last().dispatchEvent("click");
+  await t.settle();
+  await t.page.getByRole("button", { name: /finish|complete|end visit/i }).last().dispatchEvent("click");
+  await t.page.getByRole("button", { name: "Save image" }).waitFor();
+  await t.page.getByRole("button", { name: "Save image" }).last().dispatchEvent("click");
+  await t.page.waitForTimeout(700);
+  await t.page.getByRole("button", { name: /share your visit/i }).dispatchEvent("click");
+  await t.page.getByRole("button", { name: "Share", exact: true }).waitFor();
+  await t.page.getByRole("button", { name: "Share", exact: true }).last().dispatchEvent("click");
+  await t.page.waitForTimeout(2000);
+  // A full load of a page without the click ID in its address.
+  await t.go("/visit");
+  await t.visit();
+  t.recognizeWith(AI_ONLY);
+  await t.page.getByRole("button", { name: "Capture" }).click();
+  await t.page.waitForTimeout(2500);
+  const sent = batches.flatMap((batch) => batch.events.map((event) => ({ ...event, oppref: batch.oppref ?? event.oppref, user: batch.user })));
+  const measured = sent.filter((event) => !event.type.includes("::"));
+  const count = (name) => measured.filter((event) => (event.custom_event_name || event.type) === name).length;
+  deepEqual(
+    ["page_viewed", "begin_visit", "artwork_recognized", "first_artwork_recognized", "share_saved", "share_card_viewed", "share_completed"].map((name) => [name, count(name)]),
+    [["page_viewed", 3], ["begin_visit", 1], ["artwork_recognized", 2], ["first_artwork_recognized", 1], ["share_saved", 1], ["share_card_viewed", 1], ["share_completed", 1]],
+    "real SDK: delivered events",
+  );
+  const activation = measured.find((event) => event.custom_event_name === "first_artwork_recognized");
+  deepEqual([activation.type, activation.data], ["custom", { type: "custom" }], "real SDK: official custom-event format");
+  ok(measured.every((event) => event.oppref === "CLICK1"), "real SDK: click ID on every event, also after a full page load");
+  equal(new Set(measured.map((event) => `${event.custom_event_name || event.type}:${event.id}`)).size, measured.length, "real SDK: no duplicate");
+  ok(sent.every((event) => !event.user), "real SDK: no customer data");
+  deepEqual(config, [], "real SDK: automatic matching was never enabled");
+  ok(!/Mona|Leonardo|Test Artist|louvre|base64|ZmFr|cl0100|utm_|latitude/i.test(JSON.stringify(batches)), "real SDK: no recognition content, image, location or campaign text");
+  ok((await t.page.evaluate(() => window.__csp)).every((entry) => entry.startsWith("connect-src https://bzrcdn.openai.com")), "real SDK: only the matching configuration is blocked");
+  await t.page.evaluate(() => { window.__csp = []; });
+  await settings(t.page).click();
+  await t.page.locator(".ga-consent-actions button").first().click();
+  await t.settle();
+  deepEqual((await t.context.cookies()).map((cookie) => cookie.name).filter((name) => /oppref|obref/.test(name)), [], "real SDK: cookies deleted on withdrawal");
+  await t.page.evaluate(() => { window.__csp = []; });
+  await t.close();
 }
 
 await browser.close();

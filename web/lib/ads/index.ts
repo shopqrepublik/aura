@@ -5,6 +5,9 @@ import { AD_PROVIDERS, type AdEventName, type AdProvider } from "./providers";
 
 const ACTIVATED_KEY = "elyio-ad-activated";
 const EXCLUDED_PATHS = /^\/(admin|design|louvre-golden20-preview)(\/|$)/;
+/** The consent text names OpenAI only: extend it and the Privacy page before adding a platform. */
+export const ADS_ENABLED = AD_PROVIDERS.length > 0;
+
 const loaded = new Set<AdProvider>();
 const sent = new Set<string>();
 
@@ -40,7 +43,9 @@ export function dispatchAdEvent(event: AdEventName, eventId: string) {
   if (event === "artwork_recognized") dispatchFirstRecognition(eventId);
 }
 
-// Activation is counted once per browser, unlike artwork_recognized.
+// Activation is counted once per browser, unlike artwork_recognized. The marker
+// identifies nobody and survives a withdrawal, so that agreeing again later
+// cannot count the same visitor twice.
 function dispatchFirstRecognition(eventId: string) {
   try {
     if (window.localStorage.getItem(ACTIVATED_KEY)) return;
@@ -52,5 +57,4 @@ function dispatchFirstRecognition(eventId: string) {
 onConsentChange((kind, choice) => {
   if (kind !== "advertising") return;
   for (const provider of loaded) isolated(() => provider.setConsent(choice === "granted"));
-  if (choice === "denied") isolated(() => window.localStorage.removeItem(ACTIVATED_KEY));
 });

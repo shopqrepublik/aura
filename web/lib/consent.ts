@@ -1,9 +1,9 @@
 "use client";
 
-// Two independent permissions. The visitor-facing banner asks only about
-// analytics, so advertising consent stays undefined (= no advertising SDK, no
-// advertising request) until an owner-approved interface calls
-// setAdvertisingConsent(). One must never be inferred from the other.
+// Two independent permissions. Advertising is a separate, unticked choice in
+// the privacy panel (components/GoogleAnalytics.tsx); until it is granted there
+// is no advertising SDK and no advertising request. One permission must never
+// be inferred from the other.
 export type ConsentChoice = "granted" | "denied";
 export type ConsentKind = "analytics" | "advertising";
 
