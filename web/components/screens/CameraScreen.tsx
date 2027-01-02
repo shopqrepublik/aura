@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, X } from "lucide-react";
 import { haptics } from "@/lib/haptics";
 import { tt } from "@/lib/i18n";
+import ScanProgress from "@/components/ui/ScanProgress";
 import { CameraCancelled, openRearCamera } from "@/lib/camera";
 import type { AppState } from "@/lib/app-state";
 
@@ -43,6 +44,7 @@ export default function CameraScreen({
   const [hasCamera, setHasCamera] = useState(false);
   const [cameraProblem, setCameraProblem] = useState<"denied" | "unavailable" | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [frozenFrame, setFrozenFrame] = useState<string | null>(null);
   const [flashing, setFlashing] = useState(false);
 
   useEffect(() => {
@@ -125,7 +127,12 @@ export default function CameraScreen({
     setFlashing(true);
     setTimeout(() => setFlashing(false), 400);
     const frame = captureFrameBase64();
-    if (frame) onCapture(frame);
+    if (frame) submit(frame);
+  }
+
+  function submit(frame: string) {
+    setFrozenFrame(frame);
+    onCapture(frame);
   }
 
   const failed = state.scanStatus === "not_identified";
@@ -146,6 +153,8 @@ export default function CameraScreen({
         )}
         <div className="absolute inset-0 bg-[radial-gradient(70%_60%_at_50%_40%,#d6e8ff_0%,transparent_100%)] opacity-30 pointer-events-none" />
       </div>
+
+      {scanning && <ScanProgress frame={frozenFrame} locale={state.locale} />}
 
       {flashing && <div className="absolute inset-0 bg-white animate-flash pointer-events-none z-30" />}
 
@@ -175,14 +184,7 @@ export default function CameraScreen({
       </button>
 
       <div className="relative z-10 pt-[54px] text-center">
-        {scanning ? (
-          <div
-            style={{ fontFamily: "var(--font-editorial)" }}
-            className="text-[19px] font-medium tracking-[-0.01em] text-[#F5EBDD] drop-shadow"
-          >
-            {tt("scanning", state.locale)}
-          </div>
-        ) : (
+        {scanning ? null : (
           <div className="text-[15px] font-[600] text-white tracking-[-0.01em] drop-shadow">
             {networkError
               ? tt("recognition_network_error", state.locale)
@@ -194,13 +196,7 @@ export default function CameraScreen({
           </div>
         )}
         <div className="mt-2 flex items-center justify-center gap-1.5 h-3">
-          {scanning ? (
-            <>
-              <div className="w-[5px] h-[5px] rounded-full bg-[#F5E6B8] animate-scan-dot" style={{ animationDelay: "0ms" }} />
-              <div className="w-[5px] h-[5px] rounded-full bg-[#F5E6B8] animate-scan-dot" style={{ animationDelay: "180ms" }} />
-              <div className="w-[5px] h-[5px] rounded-full bg-[#F5E6B8] animate-scan-dot" style={{ animationDelay: "360ms" }} />
-            </>
-          ) : (
+          {scanning ? null : (
             <div className="text-[12px] text-white/60 font-medium">{tt("hold_steady", state.locale)}</div>
           )}
         </div>
@@ -230,13 +226,7 @@ export default function CameraScreen({
               <button type="button" onClick={() => { setCameraProblem(null); setAttempt((n) => n + 1); }} className="mt-3 h-10 rounded-full bg-[#F5E6B8] px-5 font-semibold text-[#181714]">{CAMERA_MESSAGES[state.locale].retry}</button>
             </div>
           ) : (<>
-          {scanning ? (
-            <div className="relative w-[52px] h-[52px] flex items-center justify-center">
-              <div className="absolute inset-0 rounded-full border-2 border-[#F5E6B8]/20" />
-              <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#F5E6B8] animate-scan-ring" />
-              <div className="w-2 h-2 bg-[#F5E6B8] rounded-full" />
-            </div>
-          ) : (
+          {scanning ? null : (
             <div className="w-[52px] h-[52px] rounded-full border-2 border-white/30 flex items-center justify-center">
               <div className="w-2 h-2 bg-white rounded-full" />
             </div>
@@ -249,7 +239,7 @@ export default function CameraScreen({
 
       {(networkError || serviceError) && state.pendingRecognitionImageBase64 && (
         <div className="absolute left-1/2 bottom-[132px] -translate-x-1/2 z-20 flex flex-col items-center gap-1">
-          <button type="button" onClick={() => onCapture(state.pendingRecognitionImageBase64 as string)} className="h-[38px] px-4 rounded-full bg-[#F5E6B8] text-[#181714] text-[13px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.32)] active:scale-[0.98] transition-transform">
+          <button type="button" onClick={() => submit(state.pendingRecognitionImageBase64 as string)} className="h-[38px] px-4 rounded-full bg-[#F5E6B8] text-[#181714] text-[13px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.32)] active:scale-[0.98] transition-transform">
             {tt("retry_recognition", state.locale)}
           </button>
           {state.recognitionRequestId && <span className="text-[10px] text-white/70">{state.locale === "fr" ? "Référence" : state.locale === "zh-Hans" ? "参考" : "Reference"}: {state.recognitionRequestId.slice(-6).toUpperCase()}</span>}

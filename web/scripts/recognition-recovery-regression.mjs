@@ -74,10 +74,19 @@ try {
   await capture.click();
   await notIdentified.waitFor();
   assert.equal(await unavailable.count(), 0, "honest no-match shown as technical failure");
+  assert.equal(await page.getByTestId("scan-progress").count(), 0, "progress disappears with the answer");
 
   next = null;
   await capture.click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("elyio-current-visit-v2")).state.scanStatus === "scanning");
+  const progress = page.getByTestId("scan-progress");
+  await progress.waitFor();
+  assert.equal(await progress.locator("img").count(), 2, "the captured photo is shown while scanning");
+  const revealed = () => progress.locator(".scan-develop-bar").evaluate((bar) => bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width);
+  const early = await revealed();
+  await page.waitForTimeout(1500);
+  const later = await revealed();
+  assert.ok(later > early && later < 1, "progress moves and never claims completion");
   await openScanner();
   assert.ok(await capture.isEnabled(), "reload during a scan must not disable the shutter");
 
