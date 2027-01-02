@@ -734,6 +734,18 @@ class VisitArtwork(Base):
     visit = relationship("Visit", back_populates="artworks")
 
 
+class RememberedResult(Base):
+    """Finished value estimates, kept so that a work somebody has
+    already scanned opens without asking the model again. Rebuildable cache:
+    holds no visitor data, and any row can be deleted at any time."""
+    __tablename__ = "remembered_results"
+
+    cache_key = Column(String, primary_key=True)
+    kind = Column(String, nullable=False)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=now, nullable=False)
+
+
 class ProductEvent(Base):
     """First-party product event log used by the admin control center.
 
