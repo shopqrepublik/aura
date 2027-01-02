@@ -1,0 +1,22 @@
+{
+  "The Magpie": {
+    "eligible": true,
+    "reason": null,
+    "estimate": {
+      "currency": "EUR",
+      "low_eur": 20000000,
+      "high_eur": 40000000,
+      "valuation_band_id": "V08",
+      "confidence": "MEDIUM",
+      "short_reason": "Monet has a well-documented auction market, and this work is notable for its study of light and subtle colour in snow. No artist-market context was supplied to anchor a more precise estimate.",
+      "assumptions": [
+        "This is a hypothetical scale estimate, not an appraisal, insurance value, offer price, or claim that the museum work can be sold."
+      ],
+      "model": "gpt-6.1-terra",
+      "version": "ai-indicative-estimate-v4",
+      "generated_at": "2027-01-02T14:22:28.524910+00:00",
+      "grounding_fingerprint": "9bd8a067b0b223c900e29b09b8fdf1ef2b2a53bc7a821da38e579800ac2189f4",
+      "disclaimer": "ELYIO indicative estimate for scale only; not an appraisal, insurance value, offer price, or sale estimate."
+    }
+  }
+}

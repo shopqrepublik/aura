@@ -11,6 +11,7 @@ import { resolveCardText, resolveTitle, isExcludedInKids } from "@/lib/artworks"
 import { getArtworkValueReveal } from "@/lib/valueReveal";
 import { tt } from "@/lib/i18n";
 import { track, trackGoogleEvent } from "@/lib/analytics";
+import ShareDiscoveryButton from "@/components/ui/ShareDiscoveryButton";
 import { proxyImageUrl } from "@/lib/visitPalette";
 import type { AppState } from "@/lib/app-state";
 
@@ -232,6 +233,7 @@ export default function CardScreen({
           >
             {tt("scan_next_artwork", state.locale)}
           </button>
+          {trackingEnabled && <ShareDiscoveryButton artwork={artwork} state={state} />}
           {/* Direct route to Progress/Recap from the card itself, without
               first bouncing through Camera. */}
           <button

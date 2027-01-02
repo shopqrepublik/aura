@@ -321,9 +321,11 @@ for (const [label, response, firstParty, google] of outcomes) {
   await t.settle();
   equal(t.count("visit_completed"), 1, "one visit_completed");
   await press("Save image");
+  await t.page.getByText("passed to your browser").waitFor(); // drawing takes as long as fonts and pictures need
+  await t.settle();
   deepEqual([t.count("share_saved"), t.count("share_card_viewed"), t.count("share_completed")], [1, 0, 0], "saving does not open or share the card");
   await t.page.getByRole("button", { name: /share your visit/i }).dispatchEvent("click");
-  await t.page.getByRole("button", { name: "Share", exact: true }).waitFor();
+  await t.page.locator("img[data-share-format]").waitFor(); // Share is disabled until the card is drawn
   await t.settle();
   equal(t.count("share_card_viewed"), 1, "card opened");
   await t.page.evaluate(() => { window.__cancelShare = true; });
@@ -662,7 +664,7 @@ if (realSdk) {
   await t.page.getByRole("button", { name: "Save image" }).last().dispatchEvent("click");
   await t.page.waitForTimeout(700);
   await t.page.getByRole("button", { name: /share your visit/i }).dispatchEvent("click");
-  await t.page.getByRole("button", { name: "Share", exact: true }).waitFor();
+  await t.page.locator("img[data-share-format]").waitFor(); // Share is disabled until the card is drawn
   await t.page.getByRole("button", { name: "Share", exact: true }).last().dispatchEvent("click");
   await t.page.waitForTimeout(2000);
   // A full load of a page without the click ID in its address.

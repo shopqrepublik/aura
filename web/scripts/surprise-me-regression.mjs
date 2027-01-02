@@ -50,7 +50,8 @@ try {
     const rows = () => button.locator("xpath=../div[2]/div").evaluateAll((list) => list.map((row) => row.querySelector("span:last-child").textContent));
     const check = async (mode, step) => {
       const list = await rows();
-      assert.ok(list.length === ROWS[mode] || (mode !== 1 && list.length === 4), `${locale}/${city} ${step}: ${list.length} rows: ${list}`); // 4 with the rare founder row
+      const founder = list.some((text) => /founder|fondat|创始人/i.test(text)) ? 1 : 0; // the joke row, 1% of sets in any mode
+      assert.equal(list.length, ROWS[mode] + founder, `${locale}/${city} ${step}: ${list}`);
       assert.equal(new Set(list).size, list.length, `${locale}/${city} ${step}: repeated row: ${list}`);
       return list.join(" | ");
     };

@@ -3,7 +3,9 @@
 import { useEffect } from "react";
 import { ArrowLeft, Heart } from "lucide-react";
 import SegmentControl from "@/components/ui/SegmentControl";
+import ShareDiscoveryButton from "@/components/ui/ShareDiscoveryButton";
 import ProvenanceReveal from "@/components/ui/ProvenanceReveal";
+import { getArtwork } from "@/lib/artworks";
 import { tt } from "@/lib/i18n";
 import { generatedValueReveal, quietNoTrustedContext } from "@/lib/generated-enrichment";
 import type { AppState } from "@/lib/app-state";
@@ -43,6 +45,7 @@ export default function UncatalogedCardScreen({
   const content = localeContent[state.mode] || localeContent.normal;
   const artist = enrichment.displayArtist || sighting.artist || tt("uncataloged_unknown_artist", state.locale);
   const title = enrichment.displayTitle || sighting.title || tt("uncataloged_unknown_title", state.locale);
+  const recorded = getArtwork(sighting.id) || state.catalogArtworks[sighting.id];
   const isAdded = state.uncatalogedAdded.has(sighting.id);
   const isFavorite = state.favorites.has(sighting.id);
   const valueReveal = sighting.valueReveal || generatedValueReveal(enrichment, state.locale);
@@ -156,6 +159,7 @@ export default function UncatalogedCardScreen({
           >
             {tt("scan_next_artwork", state.locale)}
           </button>
+          {recorded && <ShareDiscoveryButton artwork={recorded} state={state} />}
           <button
             type="button"
             onClick={onGoProgress}

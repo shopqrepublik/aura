@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 // Design-direction-v3 §6 "Три уровня интенсивности" — tier is read off the
 // TOP of the estimate range (estimate.high), the same field lib/missions.ts
-// and lib/recap-image.ts already treat as "the value" of a work elsewhere
+// and lib/share-card.ts already treat as "the value" of a work elsewhere
 // in this app (e.g. the Billion-badge threshold). A range that reaches into
 // nine figures at all (>= €100M high) reads as exceptional even if its low
 // end doesn't — there's no separate "low bound" or "midpoint" tier in the

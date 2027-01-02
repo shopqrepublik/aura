@@ -2,7 +2,7 @@ import type { SeoLocale } from "@/lib/seo-content";
 
 // Every statement here describes what the product does today. Before changing
 // a claim, check: value basis = lib/scaleComparison.ts (range midpoint),
-// sharing = RecapScreen (the visit card), sources = backend recognition.
+// sharing = lib/share-card.ts (three cards), journey = lib/art-journey.ts (this browser only), sources = backend recognition.
 export type HomeLink = "scan" | "louvre" | "atlas";
 type Faq = { q: string; a: string; link?: readonly [HomeLink, string] };
 type Pair = readonly [string, string];
@@ -19,6 +19,7 @@ export type HomeCopy = {
   value: { title: string; lead: string; range: string; label: string; basis: string; alt: string; caption: string; surprise: string; question: string; categories: Record<string, string> };
   experience: { label: string; title: string; lead: string; features: readonly Pair[] };
   discovery: { label: string; title: string; artist: string; alt: string; look: string; missions: readonly string[]; reveal: string; clue: string; copy: string; copied: string; failed: string; share: string };
+  sharing: { title: string; lead: string; journey: string; cards: readonly [alt: string, caption: string][]; note: string };
   trust: { title: string; lead: string; catalog: string; catalogText: string; ai: string; aiText: string };
   atlas: { label: string; title: string; lead: (count: number) => string; live: string; testing: string; all: string; browse: (count: number) => string; close: string; search: string; none: string; coverage: string; independent: string };
   faq: { label: string; title: string; lead: string; items: readonly Faq[] };
@@ -78,6 +79,13 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
       copy: "Copy this example", copied: "Example copied", failed: "Copying is not available in this browser.",
       share: "Jan van Eyck hid two more people in the mirror of The Arnolfini Portrait.",
     },
+    sharing: {
+      title: "You didn’t just visit a museum. You built your own art collection.",
+      lead: "Turn one artwork or a whole visit into a card, then share it or save it as an image.",
+      journey: "My Art Journey brings your visits together: museums, artworks, artists and favorites. It needs no account and stays in this browser only.",
+      cards: [["Example card: I discovered Starry Night Over the Rhone by Vincent van Gogh, at the Musée d’Orsay, with an indicative estimate of €95M–130M.", "One artwork"], ["Example card: I discovered €188M–265M worth of art. Five artworks by five artists at the Musée d’Orsay, estimates available for four.", "A whole visit"]],
+      note: "Example cards made by ELYIO from works in its catalog. Values are illustrative estimates, not appraisals; the works are not for sale.",
+    },
     trust: {
       title: "Different sources. Clearly labelled.", lead: "ELYIO tells you where an answer comes from, so you know how far to trust it.",
       catalog: "Verified catalog", catalogText: "When your photo matches a work in our curated catalog, you see curated information about it. Catalogs are live in Paris, with the largest selection at the Louvre.",
@@ -99,7 +107,7 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
         { q: "Does ELYIO work outside museums?", a: "Yes, you can scan a painting, sculpture or reproduction anywhere. Without a catalog match, the answer comes from AI and is labelled." },
         { q: "Is ELYIO suitable for children?", a: "Kids mode uses simpler explanations and turns looking into a game. We suggest using it together with an adult, who controls the phone and the camera permission." },
         { q: "Do I need to download an app?", a: "No. ELYIO runs in your mobile browser and needs an internet connection. You can refuse location access and choose a museum yourself." },
-        { q: "How can I share my art discoveries?", a: "Add the works you like to your visit. At the end, ELYIO makes a card of your visit that you can share or save." },
+        { q: "How can I share my art discoveries?", a: "Add the works you like to your visit. ELYIO makes a card of a single artwork, of your whole visit or of your art journey, in a format for stories, posts or a square. You can share the image from your phone or save it." },
       ],
     },
     end: { title: "Take ELYIO to your next museum.", lead: "Your first discovery needs only the camera in your pocket." },
@@ -156,6 +164,13 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
       copy: "Copier cet exemple", copied: "Exemple copié", failed: "La copie n’est pas disponible dans ce navigateur.",
       share: "Jan van Eyck a caché deux autres personnages dans le miroir des Époux Arnolfini.",
     },
+    sharing: {
+      title: "Plus qu’une visite au musée : votre propre collection d’art.",
+      lead: "Faites d’une œuvre ou de toute une visite une carte à partager ou à enregistrer en image.",
+      journey: "« Mon parcours artistique » réunit vos visites : musées, œuvres, artistes et favoris. Sans compte, et uniquement dans ce navigateur.",
+      cards: [["Exemple de carte : J’ai découvert La Nuit étoilée de Vincent van Gogh au musée d’Orsay, estimation indicative de 95 à 130 M€.", "Une œuvre"], ["Exemple de carte : J’ai découvert 188 à 265 M€ d’œuvres d’art. Cinq œuvres de cinq artistes au musée d’Orsay, dont quatre avec une estimation.", "Toute une visite"]],
+      note: "Exemples de cartes créées par ELYIO à partir d’œuvres de son catalogue. Les valeurs sont des estimations illustratives, pas des expertises ; les œuvres ne sont pas à vendre.",
+    },
     trust: {
       title: "Des sources différentes, clairement indiquées.", lead: "ELYIO précise d’où vient chaque réponse, pour que vous sachiez quel crédit lui accorder.",
       catalog: "Catalogue vérifié", catalogText: "Si votre photo correspond à une œuvre de notre catalogue, vous consultez des informations sélectionnées par nos soins. Les catalogues sont actifs à Paris, le plus large étant celui du Louvre.",
@@ -177,7 +192,7 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
         { q: "ELYIO fonctionne-t-il en dehors des musées ?", a: "Oui, vous pouvez scanner un tableau, une sculpture ou une reproduction n’importe où. Sans correspondance au catalogue, la réponse vient de l’IA et le mentionne." },
         { q: "ELYIO convient-il aux enfants ?", a: "Le mode Enfants simplifie les explications et transforme l’observation en jeu. Nous conseillons de l’utiliser avec un adulte, qui garde la main sur le téléphone et l’accès à l’appareil photo." },
         { q: "Faut-il télécharger une application ?", a: "Non. ELYIO fonctionne dans le navigateur mobile, avec une connexion internet. Vous pouvez refuser la localisation et choisir le musée vous-même." },
-        { q: "Comment partager mes découvertes ?", a: "Ajoutez à votre visite les œuvres qui vous plaisent. À la fin, ELYIO en fait une carte à partager ou à enregistrer." },
+        { q: "Comment partager mes découvertes ?", a: "Ajoutez à votre visite les œuvres qui vous plaisent. ELYIO crée une carte pour une œuvre, pour toute la visite ou pour votre parcours artistique, au format story, post ou carré. Partagez l’image depuis votre téléphone ou enregistrez-la." },
       ],
     },
     end: { title: "Emmenez ELYIO dans votre prochain musée.", lead: "Pour une première découverte, l’appareil photo de votre poche suffit." },
@@ -234,6 +249,13 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
       copy: "复制此示例", copied: "示例已复制", failed: "此浏览器无法复制。",
       share: "扬·凡·艾克在《阿诺尔菲尼夫妇像》的镜子里，还藏了两个人。",
     },
+    sharing: {
+      title: "你不只是参观了博物馆，还建立了自己的艺术收藏。",
+      lead: "把一件作品或整次参观做成卡片，分享出去或保存为图片。",
+      journey: "“我的艺术之旅”汇集你的每次参观：博物馆、作品、艺术家和收藏。无需注册，仅保存在此浏览器中。",
+      cards: [["示例卡片：我发现了文森特·梵高的《罗纳河上的星夜》，奥赛博物馆，参考估值 9500 万至 1.3 亿欧元。", "一件作品"], ["示例卡片：我邂逅了价值 1.88 亿至 2.65 亿欧元的艺术品。奥赛博物馆五位艺术家的五件作品，其中四件有估值。", "整次参观"]],
+      note: "示例卡片由 ELYIO 根据其目录中的作品生成。数值为示意性估值，并非专业鉴定；作品不出售。",
+    },
     trust: {
       title: "来源不同，标注清楚。", lead: "ELYIO 会说明答案来自哪里，让你知道可以信任到什么程度。",
       catalog: "已验证目录", catalogText: "照片与精选目录中的作品匹配时，你会看到精选整理的信息。目录已在巴黎上线，其中卢浮宫收录最多。",
@@ -255,7 +277,7 @@ export const HOME_COPY: Record<SeoLocale, HomeCopy> = {
         { q: "在博物馆之外也能用吗？", a: "可以。无论在哪里，都可以扫描画作、雕塑或复制品。没有匹配到目录时，答案来自 AI，并会标注。" },
         { q: "ELYIO 适合孩子使用吗？", a: "儿童模式讲解更简单，还把观察变成游戏。建议由大人陪同使用，并由大人管理手机和相机权限。" },
         { q: "需要下载应用吗？", a: "不需要。ELYIO 在手机浏览器中运行，需要联网。你可以拒绝定位，自行选择博物馆。" },
-        { q: "如何分享我的艺术发现？", a: "把喜欢的作品加入参观记录。参观结束时，ELYIO 会生成一张参观卡片，可以分享或保存。" },
+        { q: "如何分享我的艺术发现？", a: "把喜欢的作品加入参观记录。ELYIO 可以为一件作品、整次参观或你的艺术之旅生成卡片，有竖版、帖子和方形三种尺寸。你可以用手机分享图片，也可以保存。" },
       ],
     },
     end: { title: "带上 ELYIO，去下一座博物馆。", lead: "口袋里的相机，就足以开启第一次发现。" },

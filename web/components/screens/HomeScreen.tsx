@@ -7,6 +7,8 @@ import { MISSIONS, missionLabel } from "@/lib/artworks";
 import { isMissionComplete } from "@/lib/missions";
 import { tt, LOCALES } from "@/lib/i18n";
 import { useMuseumDetection } from "@/lib/geolocation";
+import { museumRecord, type MuseumRecord } from "@/lib/art-journey";
+import { SHARE_COPY } from "@/lib/share-copy";
 import { proxyImageUrl } from "@/lib/visitPalette";
 import { formatVisitValueHeadline, summarizeVisitValue } from "@/lib/valueReveal";
 import { ORSAY_CLOCK_IMAGE_URL as HERO_IMAGE_URL } from "@/lib/museumTheme";
@@ -62,14 +64,16 @@ export default function HomeScreen({
   seenArtworks,
   onStartVisit,
   onSetLocale,
+  onOpenJourney,
 }: {
   state: AppState;
   seenArtworks: Artwork[];
   // Phase 2 §1 -- takes the resolved museum id (detected via GPS or
   // manually confirmed from useMuseumDetection below) instead of assuming
   // a single hardcoded museum.
-  onStartVisit: (museumId: string, museumName?: string | null, museumCity?: string | null) => void;
+  onStartVisit: (museumId: string, museumName?: string | null, museumCity?: string | null, museumRecord?: MuseumRecord | null) => void;
   onSetLocale: (locale: AppState["locale"]) => void;
+  onOpenJourney: () => void;
 }) {
   const { status: museumStatus, museums, museum, confirmManually } = useMuseumDetection();
   const activeMuseum = museum ?? museums[0] ?? null;
@@ -342,7 +346,7 @@ export default function HomeScreen({
         <button
           type="button"
           onClick={() => {
-            if (activeMuseum) onStartVisit(activeMuseum.id, activeMuseum.name, activeMuseum.city || activeMuseum.region || null);
+            if (activeMuseum) onStartVisit(activeMuseum.id, activeMuseum.name, activeMuseum.city || activeMuseum.region || null, museumRecord(museum, museumStatus !== "detected"));
           }}
           className="w-full h-[58px] px-5 rounded-[14px] bg-[#181714] text-[#FAF6ED] flex items-center justify-between shadow-[0_9px_24px_rgba(21,18,14,0.16)] active:scale-[0.985] transition-transform"
         >
@@ -430,6 +434,13 @@ export default function HomeScreen({
             style={{ filter: "saturate(0.72) contrast(0.92) brightness(0.9)" }}
           />
         </div>
+      </div>
+
+      <div className="relative z-10 mt-3 px-6">
+        <button type="button" onClick={onOpenJourney} className="w-full min-h-[52px] border-b border-[rgba(30,27,22,0.12)] flex items-center justify-between text-[15px] font-medium text-[#181714]">
+          {SHARE_COPY[state.locale].openJourney}
+          <ArrowRight className="w-[18px] h-[18px]" />
+        </button>
       </div>
 
       {/* Today's missions -- §8/§9, one editorial paper block, not 3 cards */}
