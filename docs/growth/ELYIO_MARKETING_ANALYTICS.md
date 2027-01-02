@@ -200,7 +200,8 @@ Platforms receive the event name, an event ID and the page path. Artwork, museum
 - Never send to a platform: camera images or visitor photos, GPS coordinates, prompts or AI responses, tokens, emails, phone numbers, or raw recognition data.
 - Keep automatic advanced matching off on every platform. The code passes no customer data and disables Meta's automatic capture.
 - Withdrawal stops every loaded SDK, also when made in another tab.
-- The choice is an unticked box in the existing privacy panel, reachable later from the settings button. Accepting analytics without it refuses advertising; Decline refuses both.
+- The privacy panel offers "Accept all" and "Reject all" with the same look, and "Customize preferences" with independent, unticked analytics and advertising options. The settings button reopens it with the current choices. An earlier analytics-only choice is never extended to advertising.
+- In the scanner the panel sits above the shutter, so scanning works before any choice.
 - The wording names OpenAI only. Extend it and the Privacy page before adding another platform: an existing permission does not cover a new recipient.
 
 ### OpenAI (ChatGPT Ads)

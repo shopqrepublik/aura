@@ -1,9 +1,9 @@
 "use client";
 
-// Two independent permissions. Advertising is a separate, unticked choice in
-// the privacy panel (components/GoogleAnalytics.tsx); until it is granted there
-// is no advertising SDK and no advertising request. One permission must never
-// be inferred from the other.
+// Two independent permissions. The privacy panel (components/GoogleAnalytics.tsx)
+// can grant or refuse both at once, or each on its own; until advertising is
+// granted there is no advertising SDK and no advertising request. One permission
+// must never be inferred from the other, or from an earlier choice.
 export type ConsentChoice = "granted" | "denied";
 export type ConsentKind = "analytics" | "advertising";
 
