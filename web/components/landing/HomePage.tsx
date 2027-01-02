@@ -10,7 +10,8 @@ import "@/components/landing/home.css";
 import Link from "@/components/seo/SeoLink";
 import { LOCALES, SITE_URL, type SeoLocale } from "@/lib/seo-content";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-home-sans", display: "swap" });
+// Not preloaded: it would compete with the hero picture on a slow connection.
+const inter = Inter({ subsets: ["latin"], variable: "--font-home-sans", display: "swap", preload: false });
 const LANGUAGE: Record<SeoLocale, readonly [string, string, string]> = { en: ["EN", "English", "en"], fr: ["FR", "Français", "fr"], "zh-hans": ["中文", "简体中文", "zh-Hans"] };
 
 export default function HomePage({ locale }: { locale: SeoLocale }) {

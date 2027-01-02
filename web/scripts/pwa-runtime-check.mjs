@@ -131,17 +131,22 @@ async function runtimeChecks() {
       downloadThroughput: 0,
       uploadThroughput: 0,
     });
+    // Without a service worker an offline reload normally ends on Chrome's own
+    // error page, which is not a secure context and has no
+    // navigator.serviceWorker; Chrome may also keep showing the loaded page.
+    // Both are correct. The check is only that no worker answers.
     await send(ws, "Page.reload", { ignoreCache: false });
     await delay(2500);
     const offline = await send(ws, "Runtime.evaluate", {
       awaitPromise: true,
       returnByValue: true,
       expression: `Promise.resolve({
-        title: document.title,
-        controller: Boolean(navigator.serviceWorker.controller),
-        bodyHasElyio: document.body.innerText.includes('ELYIO'),
+        url: location.href,
+        browserErrorPage: location.protocol === 'chrome-error:',
+        controller: Boolean(navigator.serviceWorker?.controller),
       })`,
     });
+    if (!offline.result.value) throw new Error(`offline check failed: ${JSON.stringify(offline.exceptionDetails || offline)}`);
 
     ws.close();
 

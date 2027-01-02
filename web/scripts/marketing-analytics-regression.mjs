@@ -159,7 +159,7 @@ for (const [label, path, referer, channel, source] of sources) {
     equal(t.log.attribution.length, 1, `${where}: one attribution record`);
     equal(t.log.attribution[0].touch.utm_source, expected.get("utm_source") ?? undefined, `${where}: AGENT utm_source`);
     ok(t.log.acquisition.some((item) => item.event_name === "begin_visit"), `${where}: AGENT begin_visit`);
-    ok(!/CLICK1|F1|T1|G1/.test(JSON.stringify([t.log.events, t.log.attribution, t.log.acquisition])), `${where}: click ID values stay out of analytics`);
+    ok(!/CLICK1|F1|T1|G1/.test(JSON.stringify([t.log.events, t.log.attribution, t.log.acquisition]).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "")) /* "T1" is also in the time T11:05 */, `${where}: click ID values stay out of analytics`);
     const visit = new URL(t.page.url());
     for (const [key, value] of expected) equal(visit.searchParams.get(key), value, `${where}: ${key} kept in the scanner URL`);
     equal(visit.searchParams.get("from"), channel === "direct" ? "organic" : channel, `${where}: from`);
@@ -334,6 +334,28 @@ for (const [label, response, firstParty, google] of outcomes) {
   equal(t.count("share_completed"), 1, "share completed once");
   const sent = names(await t.google());
   for (const name of ["visit_completed", "share_card_viewed", "share_saved", "share_completed"]) equal(sent.filter((item) => item === name).length, 1, `GA ${name}`);
+  await t.close();
+}
+
+// Comparisons beside a value: one view per set, one click per press.
+// Engine V2.0 has no "Surprise me" button and no such events.
+if (process.env.NEXT_PUBLIC_COMPARISON_ENGINE_VERSION === "2.2") {
+  const t = await open({ consent: "granted" });
+  const value_reveal = { mode: "ESTIMATED_VALUE", aggregate_value_eligible: true, estimated_value: { low: 2, high: 5, currency: "EUR_MILLION" } };
+  await t.context.route("**/v1/artworks/**", (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ ...catalogDetail, estimate_low: 2, estimate_high: 5, value_reveal }) }));
+  await t.go("/visit");
+  await t.visit();
+  await t.capture();
+  const surprise = t.page.getByRole("button", { name: /Surprise me/ }).first();
+  await surprise.waitFor({ state: "attached" });
+  await t.settle();
+  deepEqual([t.count("comparison_set_viewed"), t.count("comparison_surprise_clicked")], [1, 0], "comparisons shown once");
+  await surprise.dispatchEvent("click");
+  await t.settle();
+  await t.settle();
+  deepEqual([t.count("comparison_set_viewed"), t.count("comparison_surprise_clicked")], [2, 1], "one press, one click and one new set");
+  const sent = names(await t.google());
+  deepEqual([sent.filter((name) => name === "comparison_set_viewed").length, sent.filter((name) => name === "comparison_surprise_clicked").length, sent.filter((name) => name === "artwork_recognized").length], [2, 1, 1], "GA comparisons");
   await t.close();
 }
 

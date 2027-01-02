@@ -62,6 +62,10 @@ export default function GoogleAnalytics() {
   const [granted, setGranted] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   const [preferences, setPreferences] = useState({ analytics: false, ads: false });
+  // On a client-side move to the scanner this renders before the address bar
+  // has the new `?locale=`, so the panel would fall back to English.
+  const [locale, setLocale] = useState<ReturnType<typeof panelLocale>>("en");
+  useEffect(() => queueMicrotask(() => setLocale(panelLocale(pathname))), [pathname]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -94,7 +98,6 @@ export default function GoogleAnalytics() {
   // `choice` is only set after mount, so the server and the first client
   // render agree on rendering nothing.
   if (choice === undefined) return null;
-  const locale = panelLocale(pathname);
   const copy = COPY[locale];
   if (choice !== null) {
     const reopen = () => {

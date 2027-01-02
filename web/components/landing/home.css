@@ -2,6 +2,14 @@
    instead of cards. Reading text is never below 13px. */
 /* globals.css gives every element var(--font-sans), so redefine it here. */
 .hp{--font-sans:var(--font-home-sans),"PingFang SC","Microsoft YaHei",system-ui,sans-serif;--paper:#f8f6f0;--ink:#221e1b;--muted:#665f59;--wine:#711d30;--line:#ded9cf;--dark:#191716;--wash:#efebe2;--serif:var(--font-editorial),Georgia,"Noto Serif SC","Songti SC",SimSun,serif;background:var(--paper);color:var(--ink);font:16px/1.65 var(--font-sans);-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
+/* Chinese text is drawn by system fonts anyway; skipping Inter shows the page sooner. */
+.hp:lang(zh-Hans){--font-sans:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+/* Lay out what is far below the first screen only when it comes near. The sizes are
+   close to the real ones, which keeps the scrollbar steady. A menu anchor switches
+   this off (:target), so that the jump uses real positions. */
+.hp:not(:has(:target)) main>section:nth-of-type(n+4){content-visibility:auto;contain-intrinsic-size:auto var(--h)}
+.hp main>section:nth-of-type(4){--h:835px}.hp main>section:nth-of-type(5){--h:975px}.hp main>section:nth-of-type(6){--h:300px}.hp main>section:nth-of-type(7){--h:1160px}.hp main>section:nth-of-type(8){--h:670px}.hp main>section:nth-of-type(9){--h:376px}
+@media(max-width:760px){.hp main>section:nth-of-type(4){--h:1165px}.hp main>section:nth-of-type(5){--h:1410px}.hp main>section:nth-of-type(6){--h:615px}.hp main>section:nth-of-type(7){--h:885px}.hp main>section:nth-of-type(8){--h:810px}.hp main>section:nth-of-type(9){--h:330px}}
 html:has(.hp){scroll-padding-top:84px}
 @media(prefers-reduced-motion:no-preference){html:has(.hp){scroll-behavior:smooth}}
 .hp h1,.hp h2,.hp h3{font-family:var(--serif);font-weight:400;line-height:1.04;letter-spacing:-.02em;text-wrap:balance}

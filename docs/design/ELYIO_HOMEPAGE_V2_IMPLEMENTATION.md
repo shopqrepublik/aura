@@ -26,11 +26,11 @@ The old `LandingPage.tsx`, `landing.css` and their two visitor pictures were rem
 
 ## Protected and unchanged
 
-Recognition, thresholds, catalog matching, AI fallback, museum detection, comparison engine and its data, backend, Android/TWA, service worker, museum and artwork pages, sitemap, robots, analytics transports, consent, pixels. `GENERIC_VISUAL_RETRIEVAL_ENABLED` stays `false`.
+Recognition, thresholds, catalog matching, AI fallback, museum detection, comparison engine and its data, backend, Android/TWA, service worker, museum and artwork detail pages, sitemap, robots, analytics transports, consent rules, pixels. `GENERIC_VISUAL_RETRIEVAL_ENABLED` stays `false`.
 
 ## Value section
 
-EUR 2M-5M is an illustrative range equal to an existing value band. The engine runs at build time on its midpoint, EUR 3.5M, and the page receives plain rows. Every comparison reference of V2.2 has a freshness date of 2027-03-03; they need a refresh before then.
+EUR 2M-5M is an illustrative range equal to an existing value band. The engine runs at build time on its midpoint, EUR 3.5M, and the page receives plain rows. Every comparison reference of V2.2 expires on 2027-03-03; see `docs/operations/COMPARISON_PRICE_REFRESH.md`.
 
 ## Analytics
 
@@ -52,16 +52,27 @@ Scanner links use the existing `begin_visit` with the existing surfaces (`landin
 
 ## Lab performance
 
-Local builds of both versions, Chromium, no third parties, median of 5. Mobile: 1.6 Mbit/s, 150 ms, 4x CPU slowdown. These are not field data.
+Local builds, Chromium, no third parties, median of 5. Mobile: 1.6 Mbit/s, 150 ms, 4x CPU slowdown. "Before" is the old homepage measured with the same script on 2027-01-02. These are not field data.
 
-| | LCP before | LCP after | CLS after |
-| --- | --- | --- | --- |
-| Mobile EN | 2.65 s | 1.94 s | 0 |
-| Mobile FR | 2.66 s | 1.85 s | 0 |
-| Mobile ZH | 3.22 s | 2.68 s | 0 |
-| Desktop EN | 0.41 s | 0.32 s | 0 |
+| | LCP before | LCP after | CLS | Longest demo interaction | Page weight before | Page weight after |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mobile EN | 2.65 s | 1.64 s | 0 | 48 ms | 881 KB | 881 KB |
+| Mobile FR | 2.66 s | 1.60 s | 0 | 48 ms | 906 KB | 882 KB |
+| Mobile ZH | 3.22 s | 1.65 s | 0 | 56 ms | 916 KB | 839 KB |
+| Desktop EN | 0.41 s | 0.36 s | 0 | 24 ms | 1011 KB | 738 KB |
+| Desktop FR | 0.38 s | 0.39 s | 0 | 24 ms | 1046 KB | 741 KB |
+| Desktop ZH | 0.50 s | 0.55 s | 0 | 24 ms | 1060 KB | 697 KB |
 
-Full page after scrolling: mobile EN 881 KB before and after; desktop EN 1011 KB before, 738 KB after. Interactions of the demo took at most 88 ms on the slowed phone profile.
+What made the difference: sections far below the first screen are laid out when they come near (`content-visibility`), Inter is no longer preloaded, and the Chinese page uses system fonts for body text.
+
+## Production readiness changes
+
+- **`<html lang>`** is now correct in the server HTML of every `/en`, `/fr` and `/zh-hans` page (`web/components/HtmlRoot.tsx`), without the inline script. `/visit` stays `en` in the HTML: its language is chosen in the browser, and it is not indexed.
+- **Museum Atlas page** says 26 guides and two continents instead of 17 and three.
+- **Consent panel** keeps French or Chinese after moving from the site to the scanner.
+- **Comparison engine** in previews: see `docs/operations/COMPARISON_PRICE_REFRESH.md`, which also covers the price expiry on 2027-03-03.
+- **`test:pwa`** crashed on correct behaviour. Offline and without a service worker Chrome shows its own error page, where `navigator.serviceWorker` does not exist. The old test read a property of it. This happened on the live site too.
+- **`test:marketing`** looked for the click ID value `T1` and found it in timestamps such as `T11:05`, so it failed between 10:00 and 20:00 UTC. It now also covers the comparison events.
 
 ## Rollback
 

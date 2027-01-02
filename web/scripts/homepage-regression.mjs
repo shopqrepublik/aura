@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 // The three public homepages: content, SEO, links, layout and demonstrations.
@@ -7,6 +8,14 @@ const baseUrl = process.env.HOMEPAGE_TEST_URL || "http://localhost:3100";
 const SITE = "https://www.elyio.co";
 const LOCALES = [["en", "en", /^English$/], ["fr", "fr", /^Français$/], ["zh-hans", "zh-Hans", /^简体中文$/]];
 const WIDTHS = [320, 360, 390, 430, 820, 1280, 1440];
+
+const v22 = process.env.NEXT_PUBLIC_COMPARISON_ENGINE_VERSION === "2.2";
+const catalog = new Map(JSON.parse(readFileSync(new URL("../lib/data/comparison-v2.2-core.json", import.meta.url), "utf8")).comparisons.map((item) => [item.id, item.calculation_price_eur]));
+const DISCLAIMERS = {
+  en: ["ELYIO indicative estimate — not an appraisal.", "is not for sale", "€3.5M", "imply no endorsement"],
+  fr: ["Estimation indicative ELYIO — pas une expertise.", "n’est pas à vendre", "3,5 M€", "sans lien avec les marques"],
+  "zh-hans": ["ELYIO 参考估值，并非专业鉴定。", "并不出售", "350 万欧元", "不代表与品牌有任何关联"],
+};
 
 const browser = await chromium.launch({ headless: true });
 const requests = [];
@@ -28,6 +37,7 @@ try {
     const response = await fetch(`${baseUrl}/${locale}`);
     assert.equal(response.status, 200);
     const html = await response.text();
+    assert.match(html, new RegExp(`<html[^>]* lang="${language}"`), `/${locale}: language in the server HTML`);
     const context = await browser.newContext({ javaScriptEnabled: false });
     const raw = await context.newPage();
     await raw.route("**/*", (route) => route.abort());
@@ -76,6 +86,17 @@ try {
     if (locale !== "en") assert.ok(!/\b(the|your|with|museum guide|painting)\b/i.test(seo.text.replace(/The National Gallery|Victoria and Albert Museum/g, "")), `English text on /${locale}`);
     assert.equal(seo.comparisons.length, 3);
     for (const [count, label] of seo.comparisons) assert.ok(/\d/.test(count) && !count.includes(label), `comparison "${count}" / "${label}"`);
+    // The engine's own catalogue, recalculated here: EUR 3.5M divided by the price.
+    for (const [index, [count]] of seo.comparisons.entries()) {
+      if (!v22) break;
+      const exact = 3_500_000 / catalog.get(["ferrari_supercar", "big_mac", "paris_moulin_rouge"][index]);
+      const shown = Number(count.replace(/\D/g, ""));
+      assert.ok(Math.abs(shown / exact - 1) < 0.1, `comparison ${count}, expected about ${exact}`);
+    }
+    for (const disclaimer of DISCLAIMERS[locale]) assert.ok(seo.text.includes(disclaimer), `/${locale}: "${disclaimer}" is missing`);
+    for (const path of [`/${locale}/museums`, `/${locale}/museums/musee-du-louvre`, `/${locale}/privacy`]) {
+      assert.match(await (await fetch(`${baseUrl}${path}`)).text(), new RegExp(`<html[^>]* lang="${language}"`), `${path}: language in the server HTML`);
+    }
     museumLinks[locale] = seo.museums;
     for (const href of new Set(seo.internal.filter((link) => !link.startsWith("/visit")))) {
       const target = await fetch(`${baseUrl}${href}`, { redirect: "manual" });
@@ -118,12 +139,12 @@ try {
   assert.ok(!(await page.getByText("A card game becomes a study").isVisible()));
   await page.keyboard.press("ArrowRight");
   assert.equal(await page.getByRole("tab", { name: "Normal" }).getAttribute("aria-selected"), "true");
-  const rows = () => page.locator(".hp-compare").innerText();
+  const rows = () => page.locator(".hp-compare").textContent();
   const first = await rows();
   const seen = new Set([first]);
   const surprise = page.getByRole("button", { name: "Surprise me" });
   // Engine V2.0 has a single set for this amount, and then there is no button.
-  if (process.env.NEXT_PUBLIC_COMPARISON_ENGINE_VERSION === "2.2" || (await surprise.count())) {
+  if (v22 || (await surprise.count())) {
     for (let press = 0; press < 12; press += 1) { await surprise.click(); seen.add(await rows()); }
     assert.ok(seen.size >= 4, `only ${seen.size} comparison sets`);
   }
@@ -152,6 +173,35 @@ try {
       assert.deepEqual([query.get("locale"), query.get("landing"), query.get("from"), query.get("utm_campaign"), query.get("oppref")], [locale, "home", "chatgpt_paid", "test", "abc"]);
     }
     await tagged.context().close();
+  }
+
+  // Menu anchors land on their section although layout below the fold is deferred.
+  for (const [width, locale] of [[390, "en"], [390, "zh-hans"], [1440, "fr"]]) for (const id of ["value", "museums", "faq"]) {
+    const jump = await open(`/${locale}`, { width, height: 844 });
+    await jump.evaluate((target) => document.querySelector(`a[href="#${target}"]`).click(), id);
+    await jump.waitForTimeout(1500);
+    const top = await jump.evaluate((target) => document.getElementById(target).getBoundingClientRect().top, id);
+    assert.ok(Math.abs(top - 84) < 8, `/${locale} ${width}: #${id} lands at ${top}`);
+    await jump.context().close();
+  }
+
+  // The language follows navigation inside the app, without a reload.
+  const walk = await open("/en");
+  await walk.evaluate(() => { window.__same = true; });
+  await walk.locator(".hp-languages a", { hasText: "FR" }).click();
+  await walk.waitForURL("**/fr");
+  await walk.waitForFunction(() => document.documentElement.lang === "fr");
+  await walk.locator('[data-ga-begin-visit="landing_hero"]').click();
+  await walk.waitForURL("**/visit?**");
+  assert.equal(await walk.evaluate(() => window.__same), true, "opening the scanner reloaded the page");
+  await walk.getByRole("button", { name: "Paramètres de confidentialité" }).waitFor(); // consent keeps the language too
+  await walk.context().close();
+
+  // The Museum Atlas page tells the same number of guides as the homepage.
+  for (const [locale, words] of [["en", /Twenty-six museums/], ["fr", /Vingt-six musées/], ["zh-hans", /二十六家博物馆/]]) {
+    const atlas = await (await fetch(`${baseUrl}/${locale}/museums`)).text();
+    assert.match(atlas, words);
+    assert.equal(new Set(atlas.match(new RegExp(`href="/${locale}/museums/[^"]+"`, "g"))).size, 26);
   }
 
   // Phone: menu, folded directory, consent panel beside a reachable button.
