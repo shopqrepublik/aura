@@ -22,7 +22,7 @@ function assertVisitUrl(url) {
 }
 
 async function chooseConsent(page, state) {
-  const name = state === "accepted" ? /Accept|Accepter|接受/i : /Decline|Refuser|拒绝/i;
+  const name = state === "accepted" ? /Accept all|Tout accepter|全部接受/ : /Reject all|Tout refuser|全部拒绝/;
   const button = page.getByRole("button", { name });
   if ((await button.count()) > 0) {
     await button.click();
@@ -74,7 +74,7 @@ async function runCase(browser, viewportName, viewport, consent, ctaName, select
   await context.close();
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] });
 try {
   for (const [viewportName, viewport] of viewports) {
     for (const consent of consentStates) {

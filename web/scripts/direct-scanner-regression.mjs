@@ -34,7 +34,7 @@ async function runCase(browser, name, viewport, userAgent, cameraAccepted, geolo
   await page.goto(`${baseUrl}/visit?from=organic&landing=home&locale=fr&utm_source=qa&utm_medium=in_app`);
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
   await page.reload({ waitUntil: "domcontentloaded" });
-  const consentButton = page.getByRole("button", { name: cameraAccepted ? /Accept|Accepter|接受/ : /Decline|Refuser|拒绝/ });
+  const consentButton = page.getByRole("button", { name: cameraAccepted ? /Accept all|Tout accepter|全部接受/ : /Reject all|Tout refuser|全部拒绝/ });
   try {
     await consentButton.waitFor({ state: "visible", timeout: 2000 });
     await consentButton.click();
@@ -50,8 +50,12 @@ async function runCase(browser, name, viewport, userAgent, cameraAccepted, geolo
   if (geolocationDetected) assert.ok(stored.state.museumId === null || stored.state.museumId === "louvre", `${name}: invalid museum initialization`);
   else assert.equal(stored.state.museumId, null, `${name}: unexpected museum initialization`);
   assert.equal(await page.getByText(/Locating|Localisation|正在定位/).count(), 0, `${name}: blocking location screen returned`);
-  const attribution = await page.evaluate(() => JSON.parse(sessionStorage.getItem("elyio-organic-landing") || "null"));
-  assert.deepEqual(attribution, { traffic_source: "organic", landing_page: "home", landing_locale: "fr" }, `${name}: attribution not preserved`);
+  const attribution = await page.evaluate(() => JSON.parse(localStorage.getItem("elyio-attribution") || "null"));
+  if (cameraAccepted) {
+    assert.equal(attribution.last.channel, "qa_referral", `${name}: a tagged visit must not become organic`);
+    assert.equal(attribution.last.utm_medium, "in_app", `${name}: campaign not preserved`);
+    assert.equal(attribution.first.landing_page, "home", `${name}: landing not preserved`);
+  } else assert.equal(attribution, null, `${name}: attribution stored without consent`);
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Capture" }).waitFor();
@@ -60,7 +64,7 @@ async function runCase(browser, name, viewport, userAgent, cameraAccepted, geolo
   await context.close();
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] });
 try {
   for (const testCase of cases) await runCase(browser, ...testCase);
   console.log("direct-scanner-regression: PASS (iPhone, Instagram in-app, desktop, camera denied, locale, attribution, fresh and returning /visit)");

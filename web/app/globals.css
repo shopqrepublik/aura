@@ -143,8 +143,19 @@ html, body {
   box-shadow: 0 18px 60px rgba(0, 0, 0, .35);
 }
 .ga-consent strong { font-family: var(--font-editorial), serif; font-size: 20px; font-weight: 500; }
-.ga-consent p { max-width: 520px; margin: 4px 0 0; color: rgba(247, 243, 236, .78); font-size: 13px; line-height: 1.45; }
-.ga-consent-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.ga-consent button { padding: 10px 14px; color: #f7f3ec; background: transparent; border: 1px solid rgba(247, 243, 236, .35); border-radius: 999px; cursor: pointer; }
-.ga-consent button.ga-consent-accept { color: #181714; background: #dab464; border-color: #dab464; }
-@media (max-width: 620px) { .ga-consent { align-items: stretch; flex-direction: column; gap: 14px; } .ga-consent-actions { justify-content: flex-end; } }
+.ga-consent p { max-width: 460px; margin: 4px 0 0; color: rgba(247, 243, 236, .78); font-size: 13px; line-height: 1.45; }
+.ga-consent p a { color: inherit; text-decoration: underline; }
+.ga-consent button { min-height: 40px; padding: 8px 14px; font-size: 14px; color: #f7f3ec; background: transparent; border: 1px solid rgba(247, 243, 236, .35); border-radius: 999px; cursor: pointer; }
+/* Accepting and refusing look the same on purpose: keep it that way. */
+.ga-consent-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; flex-shrink: 0; }
+.ga-consent button.ga-consent-main { min-width: 124px; color: #181714; background: #dab464; border-color: #dab464; }
+.ga-consent button.ga-consent-customize { grid-column: 1 / -1; min-height: 32px; padding: 4px; font-size: 13px; text-decoration: underline; border: 0; }
+.ga-consent-preferences { margin-top: 10px; }
+.ga-consent-option { display: flex; align-items: flex-start; gap: 8px; max-width: 460px; margin-bottom: 8px; color: rgba(247, 243, 236, .9); font-size: 13px; line-height: 1.4; cursor: pointer; }
+.ga-consent-option input { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: #dab464; }
+@media (max-width: 620px) {
+  .ga-consent { right: 12px; bottom: 12px; left: 12px; align-items: stretch; flex-direction: column; gap: 12px; max-height: calc(100dvh - 24px); padding: 14px 16px 8px; overflow-y: auto; }
+  .ga-consent-save { width: 100%; }
+}
+/* Above the shutter and its retry button, so a visitor can scan undecided. */
+.ga-consent.ga-consent-scanner { bottom: 190px; max-height: calc(100dvh - 200px); overflow-y: auto; }

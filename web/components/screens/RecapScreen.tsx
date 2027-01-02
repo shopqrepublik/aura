@@ -95,7 +95,6 @@ export default function RecapScreen({
       if (blob) {
         setPreviewBlob(blob);
         setPreviewUrl(await blobToDataUrl(blob));
-        track("share_card_viewed", { works_count: game.metrics.artworksCount, museum_id: state.museumId });
       }
       return blob;
     } finally {
@@ -105,7 +104,9 @@ export default function RecapScreen({
 
   async function openPreview() {
     const blob = await ensurePreview();
-    if (blob) setShowPreview(true);
+    if (!blob) return;
+    setShowPreview(true);
+    track("share_card_viewed", { works_count: game.metrics.artworksCount, museum_id: state.museumId });
   }
 
   async function handleShare() {
@@ -136,7 +137,8 @@ export default function RecapScreen({
       }
       if (blob) {
         downloadBlob(blob);
-        track("share_completed", { method: "download_fallback" });
+        // Nothing was shared: the browser saved a file.
+        track("share_saved", { method: "download_fallback", works_count: game.metrics.artworksCount, museum_id: state.museumId });
       }
     } finally {
       setImageBusy(null);

@@ -3,6 +3,7 @@ import { Cormorant_Garamond } from "next/font/google";
 import "./globals.css";
 import "../components/landing/landing.css";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
+import MarketingRuntime from "@/components/MarketingRuntime";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 
 // Editorial serif for artwork titles / Reveal price / Recap value -- next/font
@@ -64,6 +65,7 @@ export default function RootLayout({
     <html lang="en" translate="no" className={`h-full antialiased ${editorialSerif.variable}`}>
       <body className="min-h-full flex flex-col bg-[#F7F3EC] text-[#181714]">
         {children}
+        <MarketingRuntime />
         <GoogleAnalytics />
         <ServiceWorkerRegister />
       </body>

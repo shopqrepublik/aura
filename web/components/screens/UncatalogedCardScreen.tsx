@@ -8,7 +8,7 @@ import { tt } from "@/lib/i18n";
 import { generatedValueReveal, quietNoTrustedContext } from "@/lib/generated-enrichment";
 import type { AppState } from "@/lib/app-state";
 import type { Mode } from "@/lib/types";
-import { trackGoogleEvent } from "@/lib/analytics";
+import { track, trackGoogleEvent } from "@/lib/analytics";
 
 const viewedStoryKeys = new Set<string>();
 
@@ -34,6 +34,7 @@ export default function UncatalogedCardScreen({
     if (viewedStoryKeys.has(storyKey)) return;
     viewedStoryKeys.add(storyKey);
     trackGoogleEvent("story_viewed", { locale: state.locale, museum_slug: state.museumId || undefined, museum_city: state.museumCity || undefined, recognition_mode: "ai_fallback", catalog_status: "uncataloged", source_surface: "scanner" });
+    track("artwork_card_opened", { result_type: "uncataloged", museum_id: state.museumId });
   }, [sighting, state.cardOpenedAt, state.locale, state.museumCity, state.museumId]);
   if (!sighting) return null;
 

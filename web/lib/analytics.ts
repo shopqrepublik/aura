@@ -1,7 +1,11 @@
 "use client";
 
 import posthog from "posthog-js";
+import { dispatchAdEvent } from "./ads";
 import { BACKEND_URL } from "./api";
+import { analyticsUrl, attributionProperties, captureAttribution, type Touch } from "./attribution";
+import { analyticsConsent, onConsentChange } from "./consent";
+import { ensureGoogleConfigured } from "./google-tag";
 
 // PostHog (§13) -- the tool the original product spec names directly
 // ("PostHog or equivalent", §13). No-ops entirely (init and every
@@ -21,23 +25,6 @@ import { BACKEND_URL } from "./api";
 // go, and HomeScreen's privacy_footer_note (lib/i18n.ts) says so too.
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
-export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
-export const GA_CONSENT_KEY = "elyio-google-consent";
-let consentOverride: GoogleConsentChoice | undefined;
-
-export function setAnalyticsConsent(choice: GoogleConsentChoice) {
-  consentOverride = choice;
-}
-
-export function analyticsConsent(): GoogleConsentChoice | undefined {
-  if (consentOverride) return consentOverride;
-  try {
-    const value = window.localStorage.getItem(GA_CONSENT_KEY);
-    return value === "granted" || value === "denied" ? value : undefined;
-  } catch { return undefined; }
-}
-
-export type GoogleConsentChoice = "granted" | "denied";
 export type GoogleEventName =
   | "begin_visit"
   | "camera_opened"
@@ -46,6 +33,13 @@ export type GoogleEventName =
   | "recognition_failed"
   | "story_viewed"
   | "museum_guide_opened"
+  | "second_scan_started"
+  | "comparison_set_viewed"
+  | "comparison_surprise_clicked"
+  | "visit_completed"
+  | "share_card_viewed"
+  | "share_completed"
+  | "share_saved"
   | "pwa_install_prompt"
   | "pwa_installed";
 
@@ -54,26 +48,69 @@ export interface GoogleEventParameters {
   museum_slug?: string;
   museum_city?: string;
   recognition_mode?: "catalog" | "ai_fallback" | "other";
-  source_surface?: "landing_hero" | "landing_header" | "landing_footer" | "museum_page" | "guide" | "scanner" | "direct";
+  source_surface?: "landing_hero" | "landing_header" | "landing_footer" | "museum-hero" | "museum-final" | "museum_page" | "artwork_page" | "guide" | "scanner" | "direct";
   artwork_id?: string;
   catalog_status?: "catalog" | "uncataloged" | "no_match" | "error";
+  works_count?: number;
+  method?: string;
 }
 
-declare global {
-  interface Window {
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
+// Same user action, same name in GA4. Only these bounded fields are copied;
+// free text, AI candidates and comparison content stay out of GA4.
+const GOOGLE_MIRRORED = new Set<string>([
+  "second_scan_started", "comparison_set_viewed", "comparison_surprise_clicked",
+  "visit_completed", "share_card_viewed", "share_completed", "share_saved",
+] satisfies GoogleEventName[]);
+
+function googleParameters(properties: Record<string, unknown> = {}): GoogleEventParameters {
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  return {
+    museum_slug: text(properties.museum_id),
+    method: text(properties.method),
+    ...(typeof properties.works_count === "number" ? { works_count: properties.works_count } : {}),
+  };
+}
+
+// Entry events describe a state that is still true when a visitor answers the
+// consent banner later (the session exists, the scanner is open). They wait in
+// memory and are sent on acceptance, or forgotten on refusal or page unload.
+// Everything else that happened before consent is never sent.
+const pendingEntryEvents = new Map<string, () => void>();
+
+function awaitConsent(key: string, send: () => void) {
+  if (typeof window !== "undefined" && analyticsConsent() === undefined) pendingEntryEvents.set(key, send);
+}
+
+interface EventOptions {
+  /** Identity of the underlying action; a repeat with the same ID is dropped. */
+  eventId?: string;
+  entry?: boolean;
+}
+
+// Only the event name and ID reach an advertising platform, never `parameters`.
+const AD_EVENTS = {
+  begin_visit: true, artwork_recognized: true,
+  comparison_set_viewed: true, comparison_surprise_clicked: true,
+  share_card_viewed: true, share_completed: true, share_saved: true,
+} as const;
+const sentGoogleEvents = new Set<string>();
+
+export function trackGoogleEvent(event: GoogleEventName, parameters: GoogleEventParameters = {}, options: EventOptions = {}) {
+  if (typeof window === "undefined") return;
+  // Advertising has its own permission, checked inside the dispatcher.
+  if (event in AD_EVENTS) dispatchAdEvent(event as keyof typeof AD_EVENTS, options.eventId || uuid());
+  if (analyticsConsent() !== "granted") {
+    if (options.entry) awaitConsent(`google:${event}`, () => trackGoogleEvent(event, parameters, options));
+    return;
   }
-}
-
-function googleConsent(): GoogleConsentChoice | undefined {
-  return analyticsConsent();
-}
-
-export function trackGoogleEvent(event: GoogleEventName, parameters: GoogleEventParameters = {}) {
-  if (typeof window === "undefined" || googleConsent() !== "granted") return;
+  if (options.eventId) {
+    const key = `${event}:${options.eventId}`;
+    if (sentGoogleEvents.has(key)) return;
+    sentGoogleEvents.add(key);
+  }
   const args: [string, GoogleEventName, GoogleEventParameters] = ["event", event, parameters];
   try {
+    ensureGoogleConfigured();
     if (typeof window.gtag === "function") {
       window.gtag(...args);
       return;
@@ -120,6 +157,10 @@ function ensureInit() {
     // PostHog's default behavior on identify() merges that anonymous id's
     // prior events into the resulting Person automatically.
     person_profiles: "identified_only",
+    // posthog-js records the page URL by itself, and click IDs in it are
+    // advertising data.
+    mask_personal_data_properties: true,
+    custom_personal_data_properties: ["oppref", "ttclid", "fbclid", "gclid", "gbraid", "wbraid"],
   });
   initialized = true;
 }
@@ -184,6 +225,7 @@ const ANON_KEY = "elyio-anonymous-id";
 const SESSION_KEY = "elyio-session-id";
 const SESSION_STARTED_KEY = "elyio-session-started";
 const ACQUISITION_KEY = "elyio-acquisition-session";
+const ACQUISITION_SENT_KEY = "elyio-acquisition-attributed";
 const ACQUISITION_URL = process.env.NEXT_PUBLIC_ACQUISITION_URL || "https://agent.elyio.co/acquisition-api";
 const QA_TOKEN_KEY = "elyio-trusted-qa-token";
 let analyticsAuthToken: string | undefined;
@@ -222,6 +264,7 @@ export function getSessionId() {
 }
 
 export function acquisitionSessionId() {
+  if (analyticsConsent() !== "granted") return undefined;
   try {
     const now = Date.now();
     const stored = window.localStorage.getItem(ACQUISITION_KEY);
@@ -235,26 +278,66 @@ export function acquisitionSessionId() {
   } catch { return undefined; }
 }
 
-function acquisitionTouch() {
-  const params = new URLSearchParams(window.location.search);
-  const token = params.get("utm_content")?.startsWith("pub_") ? params.get("utm_content") || undefined : undefined;
-  const source = params.get("utm_source") || undefined;
-  const platform = source && /instagram|facebook|tiktok/i.test(source) ? source.toLowerCase() : undefined;
-  return { source, platform, referrer: document.referrer || undefined, landing_url: window.location.href, utm_source: source, utm_medium: params.get("utm_medium") || undefined, utm_campaign: params.get("utm_campaign") || undefined, utm_content: params.get("utm_content") || undefined, utm_term: params.get("utm_term") || undefined, attribution_token: token };
+// Field set of AGENT's existing contract -- do not add keys here.
+function acquisitionTouch(touch: Touch) {
+  return {
+    source: touch.source,
+    platform: acquisitionPlatform(touch),
+    referrer: touch.referrer_host,
+    landing_url: analyticsUrl(),
+    utm_source: touch.utm_source,
+    utm_medium: touch.utm_medium,
+    utm_campaign: touch.utm_campaign,
+    utm_content: touch.utm_content,
+    utm_term: touch.utm_term,
+    attribution_token: touch.utm_content?.startsWith("pub_") ? touch.utm_content : undefined,
+  };
 }
 
-function sendAcquisition(event: EventName) {
-  if (typeof window === "undefined") return;
+function acquisitionPlatform(touch: Touch) {
+  return ["instagram", "facebook", "tiktok"].includes(touch.source) ? touch.source : undefined;
+}
+
+// First-party name -> AGENT name.
+const ACQUISITION_EVENTS: Partial<Record<EventName, string>> = {
+  session_started: "session_started",
+  seo_begin_visit: "begin_visit",
+  visit_started: "visit_started",
+  scan_opened: "scan_opened",
+  scan_success: "scan_success",
+};
+
+function postAcquisition(path: string, payload: unknown) {
+  return fetch(`${ACQUISITION_URL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), keepalive: true });
+}
+
+let attributionInFlight = false;
+
+function sendAcquisition(event: EventName, eventId: string, attemptId?: string) {
   const acquisition_session_id = acquisitionSessionId();
-  if (!acquisition_session_id) return;
-  const brand = "elyio";
-  const base = { brand, acquisition_session_id, anonymous_visitor_id: getAnonymousId() };
-  const body = JSON.stringify({ ...base, touch: acquisitionTouch() });
-  void fetch(`${ACQUISITION_URL}/v1/attribution`, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => undefined);
-  const acquisitionEvents: Record<string, string> = { session_started: "session_started", begin_visit: "begin_visit", visit_started: "visit_started", scan_opened: "scan_opened", camera_opened: "camera_opened", scan_success: "scan_success" };
-  const event_name = acquisitionEvents[event];
+  const touch = captureAttribution()?.last;
+  if (!acquisition_session_id || !touch) return;
+  const base = { brand: "elyio", acquisition_session_id, anonymous_visitor_id: getAnonymousId() };
+
+  // One attribution record per touchpoint and acquisition session. It is
+  // marked as sent only once AGENT accepted it, so a failure is retried.
+  const marker = `${acquisition_session_id}:${touch.touched_at}`;
+  let delivered = false;
+  try { delivered = window.localStorage.getItem(ACQUISITION_SENT_KEY) === marker; } catch { /* storage is optional */ }
+  if (!delivered && !attributionInFlight) {
+    attributionInFlight = true;
+    void postAcquisition("/v1/attribution", { ...base, touch: acquisitionTouch(touch) })
+      .then((response) => { if (response.ok) window.localStorage.setItem(ACQUISITION_SENT_KEY, marker); })
+      .catch(() => undefined)
+      .finally(() => { attributionInFlight = false; });
+  }
+
+  const event_name = ACQUISITION_EVENTS[event];
   if (!event_name) return;
-  void fetch(`${ACQUISITION_URL}/v1/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...base, event_id: uuid(), event_name, occurred_at: new Date().toISOString(), source: "BROWSER", authority: "CLIENT", platform: acquisitionTouch().platform }), keepalive: true }).catch(() => undefined);
+  // The backend reports the same successful scan under this ID, so AGENT can
+  // recognize the two deliveries as one event.
+  const event_id = event === "scan_success" && attemptId ? `elyio-scan-${attemptId}` : eventId;
+  void postAcquisition("/v1/events", { ...base, event_id, event_name, occurred_at: new Date().toISOString(), source: "BROWSER", authority: "CLIENT", platform: acquisitionPlatform(touch) }).catch(() => undefined);
 }
 
 function trustedQaToken() {
@@ -267,16 +350,6 @@ function trustedQaToken() {
 
 export function setAnalyticsAuthToken(token?: string) {
   analyticsAuthToken = token;
-}
-
-function parseUtm() {
-  const params = new URLSearchParams(window.location.search);
-  return {
-    utm_source: params.get("utm_source") || undefined,
-    utm_medium: params.get("utm_medium") || undefined,
-    utm_campaign: params.get("utm_campaign") || undefined,
-    utm_content: params.get("utm_content") || undefined,
-  };
 }
 
 function deviceType() {
@@ -304,11 +377,11 @@ function browserName() {
   return "other";
 }
 
-function sendFirstPartyEvent(event: EventName, properties?: Record<string, unknown>, landing: Record<string, unknown> = {}) {
-  if (typeof window === "undefined") return;
+function sendFirstPartyEvent(event: EventName, event_id: string, properties: Record<string, unknown>) {
+  const touch = captureAttribution()?.last;
   const payload = {
     schema_version: 2,
-    event_id: uuid(),
+    event_id,
     event_name: event,
     client_occurred_at: new Date().toISOString(),
     anonymous_id: getAnonymousId(),
@@ -316,15 +389,20 @@ function sendFirstPartyEvent(event: EventName, properties?: Record<string, unkno
     museum_id: typeof properties?.museum_id === "string" ? properties.museum_id : undefined,
     artwork_id: typeof properties?.artwork_id === "string" ? properties.artwork_id : undefined,
     recognition_attempt_id: typeof properties?.recognition_attempt_id === "string" ? properties.recognition_attempt_id : undefined,
-    properties: { ...landing, ...properties },
-    source: typeof landing.source === "string" ? landing.source : undefined,
-    referrer: document.referrer || undefined,
-    ...parseUtm(),
+    properties,
+    // Always explicit: without it the backend falls back to
+    // properties.source, which names a UI surface, not a traffic source.
+    source: touch?.source.slice(0, 120),
+    referrer: document.referrer.split(/[?#]/)[0] || undefined,
+    utm_source: touch?.utm_source,
+    utm_medium: touch?.utm_medium,
+    utm_campaign: touch?.utm_campaign,
+    utm_content: touch?.utm_content,
     language: navigator.language,
     device_type: deviceType(),
     os: osName(),
     browser: browserName(),
-    path: `${window.location.pathname}${window.location.search}`,
+    path: analyticsUrl().slice(window.location.origin.length, window.location.origin.length + 2048),
   };
   const body = JSON.stringify(payload);
   const qaToken = trustedQaToken();
@@ -347,38 +425,93 @@ function sendFirstPartyEvent(event: EventName, properties?: Record<string, unkno
 }
 
 export function trackSessionStartedOnce(properties?: Record<string, unknown>) {
+  trackOncePerSession("session_started", SESSION_STARTED_KEY, properties);
+}
+
+/** The marker is written only when the event is really sent, never before consent. */
+export function trackOncePerSession(event: EventName, key: string, properties?: Record<string, unknown>) {
   if (typeof window === "undefined") return;
+  if (analyticsConsent() !== "granted") {
+    awaitConsent(key, () => trackOncePerSession(event, key, properties));
+    return;
+  }
   try {
-    if (window.sessionStorage.getItem(SESSION_STARTED_KEY)) return;
-    window.sessionStorage.setItem(SESSION_STARTED_KEY, "1");
+    if (window.sessionStorage.getItem(key)) return;
+    window.sessionStorage.setItem(key, "1");
   } catch {
     // If sessionStorage is unavailable, emit the event rather than losing
     // session-start visibility entirely.
   }
-  track("session_started", properties);
+  track(event, properties);
 }
 
-export function track(event: EventName, properties?: Record<string, unknown>) {
-  if (analyticsConsent() !== "granted") return;
-  ensureInit();
-  if (typeof window === "undefined") return;
-  let landing: Record<string, unknown> = {};
-  try {
-    const stored = window.sessionStorage.getItem("elyio-organic-landing");
-    if (stored) landing = JSON.parse(stored) as Record<string, unknown>;
-  } catch { /* attribution must never interfere with the visit */ }
-  sendFirstPartyEvent(event, properties, landing);
-  sendAcquisition(event);
-  if (!KEY) return;
-  posthog.capture(event, { ...landing, ...properties });
+// React may run a state updater or an effect more than once for one action.
+const REPEAT_WINDOW_MS = 500;
+const recentEvents = new Map<string, number>();
+const sentAttemptEvents = new Set<string>();
+
+function isRepeat(event: EventName, properties?: Record<string, unknown>) {
+  const attempt = properties?.recognition_attempt_id;
+  if (typeof attempt === "string") {
+    const key = `${event}:${attempt}`;
+    if (sentAttemptEvents.has(key)) return true;
+    sentAttemptEvents.add(key);
+    return false;
+  }
+  const now = Date.now();
+  for (const [key, at] of recentEvents) if (now - at >= REPEAT_WINDOW_MS) recentEvents.delete(key);
+  const key = `${event}:${JSON.stringify(properties || {})}`;
+  if (recentEvents.has(key)) return true;
+  recentEvents.set(key, now);
+  return false;
 }
+
+export function track(event: EventName, properties?: Record<string, unknown>, options: Pick<EventOptions, "entry"> = {}) {
+  if (typeof window === "undefined") return;
+  if (analyticsConsent() !== "granted") {
+    if (options.entry) awaitConsent(event, () => track(event, properties, options));
+    return;
+  }
+  try {
+    if (isRepeat(event, properties)) return;
+    const eventId = uuid();
+    const attemptId = typeof properties?.recognition_attempt_id === "string" ? properties.recognition_attempt_id : undefined;
+    const enriched = { ...attributionProperties(), ...properties };
+    sendFirstPartyEvent(event, eventId, enriched);
+    sendAcquisition(event, eventId, attemptId);
+    if (GOOGLE_MIRRORED.has(event)) trackGoogleEvent(event as GoogleEventName, googleParameters(properties));
+    ensureInit();
+    if (KEY) posthog.capture(event, enriched);
+  } catch { /* analytics must never interfere with the visit */ }
+}
+
+onConsentChange((kind, choice) => {
+  if (kind !== "analytics") return;
+  const pending = [...pendingEntryEvents.values()];
+  pendingEntryEvents.clear();
+  if (choice === "granted") {
+    if (initialized) posthog.opt_in_capturing({ captureEventName: false });
+    if (pendingUserId) identify(pendingUserId);
+    pending.forEach((send) => send());
+    return;
+  }
+  if (initialized) posthog.opt_out_capturing();
+  try {
+    window.localStorage.removeItem(ACQUISITION_KEY);
+    window.localStorage.removeItem(ACQUISITION_SENT_KEY);
+  } catch { /* storage is optional */ }
+});
+
+let pendingUserId: string | undefined;
 
 // Called once a Supabase session resolves to a real user. Only the id is
 // sent as the distinct_id -- deliberately no email/name/PII as person
 // properties, so a PostHog person profile identifies *which* anonymized user
 // did something, not who they are by name/email.
 export function identify(userId: string) {
-  ensureInit();
   if (!KEY || typeof window === "undefined") return;
+  pendingUserId = userId;
+  if (analyticsConsent() !== "granted") return;
+  ensureInit();
   posthog.identify(userId);
 }

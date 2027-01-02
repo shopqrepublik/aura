@@ -2672,7 +2672,7 @@ def recognize(
         if _timed(profile, "db.attempt_finish_commit", commit_attempt):
             _log_recognition_event("recognition.persistence_completed", recognition_request_id=recognition_request_id, stage="result_persistence", stage_status="completed")
         _log_recognition_event("recognition.response_success" if response.status in {"matched", "needs_confirmation"} else "recognition.response_no_match", recognition_request_id=recognition_request_id, stage_status="completed", http_status=200, outcome=response.status)
-        if outcome == "success":
+        if outcome in {"success", "uncataloged_result", "ai_result"}:  # same set as the admin success metric
             try:
                 from .acquisition_transport import emit_scan_success
                 emit_scan_success(acquisition_session_id=req.acquisition_session_id, occurred_at=completed_at.isoformat(), recognition_attempt_id=attempt_id)

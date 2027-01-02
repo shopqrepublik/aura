@@ -103,6 +103,30 @@ class DatabaseOutageTests(unittest.TestCase):
             response = self.scan()
         self.assertEqual((response.status_code, response.json()["status"]), (200, "no_match"))
 
+    def test_every_successful_result_reaches_acquisition_exactly_once(self):
+        session_id = "b1000000-0000-4000-8000-000000000001"
+        unrecognized = {"recognized": False, "confidence": 0.0}
+        for label, vision, expected in (("ai result", identified(), 1), ("no match", unrecognized, 0)):
+            with self.subTest(label), patch.object(main, "recognize_open", return_value=vision), patch(
+                "backend.app.acquisition_transport.emit_scan_success"
+            ) as emit:
+                body = self.scan(acquisition_session_id=session_id).json()
+            self.assertEqual(emit.call_count, expected)
+            if expected:
+                self.assertEqual(emit.call_args.kwargs["recognition_attempt_id"], body["recognition_attempt_id"])
+
+    def test_acquisition_failure_does_not_change_the_recognition_result(self):
+        volatile = {"recognition_attempt_id", "recognition_request_id", "timings"}
+        bodies = []
+        for failure in (None, RuntimeError("acquisition down")):
+            with patch.object(main, "recognize_open", return_value=identified()), patch(
+                "backend.app.acquisition_transport.emit_scan_success", side_effect=failure
+            ):
+                response = self.scan(acquisition_session_id="b1000000-0000-4000-8000-000000000001")
+            self.assertEqual(response.status_code, 200)
+            bodies.append({key: value for key, value in response.json().items() if key not in volatile})
+        self.assertEqual(bodies[0], bodies[1])
+
     def test_provider_failure_is_still_a_retryable_502(self):
         with patch.object(main, "recognize_open", side_effect=TimeoutError("provider timeout")):
             response = self.scan()
