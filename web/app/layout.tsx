@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond } from "next/font/google";
 import "./globals.css";
-import "../components/landing/landing.css";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import MarketingRuntime from "@/components/MarketingRuntime";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";

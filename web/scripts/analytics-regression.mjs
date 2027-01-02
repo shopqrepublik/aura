@@ -106,7 +106,7 @@ try {
 
   await page.goto(`${baseUrl}/?utm_source=qa&utm_medium=test&utm_campaign=analytics3&utm_content=root&utm_term=art`);
   assert.match(page.url(), /\/en\?utm_source=qa&utm_medium=test&utm_campaign=analytics3&utm_content=root&utm_term=art$/);
-  await page.getByRole("heading", { name: "See a painting. Scan it. Understand it." }).waitFor();
+  await page.getByRole("heading", { name: "Art has secrets. Your camera unlocks them." }).waitFor();
   assert.equal(googleRequests.length, 0, "Google must not load before consent");
   assert.equal(await page.locator("#elyio-ga4").count(), 0, "tag must be absent before consent");
 

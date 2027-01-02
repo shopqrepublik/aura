@@ -22,6 +22,7 @@
     "test:direct-scanner": "node scripts/direct-scanner-regression.mjs",
     "test:museum-context": "node scripts/museum-context-regression.mjs",
     "test:ai-result": "node scripts/ai-result-regression.mjs",
+    "test:homepage": "node scripts/homepage-regression.mjs",
     "test:camera": "node scripts/camera-regression.mjs",
     "test:recognition-recovery": "node scripts/recognition-recovery-regression.mjs",
     "indexnow": "node scripts/submit-indexnow.mjs"
