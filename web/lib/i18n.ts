@@ -33,21 +33,6 @@ const NEW_STRINGS: Record<string, LocalizedText> = {
     fr: "{museum} • Confirmé",
     "zh-Hans": "{museum} • 已确认",
   },
-  museum_confirm_question: {
-    en: "Are you at {museum}?",
-    fr: "Êtes-vous au {museum} ?",
-    "zh-Hans": "您现在在{museum}吗？",
-  },
-  museum_confirm_yes: {
-    en: "Yes, I'm here",
-    fr: "Oui, j'y suis",
-    "zh-Hans": "是的，我在这里",
-  },
-  museum_confirm_not_now: {
-    en: "Not now",
-    fr: "Pas maintenant",
-    "zh-Hans": "暂不确认",
-  },
   // Home redesign (§7 "Begin your visit" ticket action) -- replaces the old
   // circular "Start visit" / "Tap to begin" pairing (visit_active_label /
   // tap_to_begin are no longer read anywhere; the returning-user "Continue
@@ -98,6 +83,7 @@ const NEW_STRINGS: Record<string, LocalizedText> = {
   museum_coming_soon: { en: "Coming soon", fr: "Bientôt disponible", "zh-Hans": "即将开放" },
   select_museum_sheet_title: { en: "Select museum", fr: "Choisir un musée", "zh-Hans": "选择博物馆" },
   museum_search_placeholder: { en: "Search museum or city", fr: "Rechercher un musée ou une ville", "zh-Hans": "搜索博物馆或城市" },
+  museum_nearby_label: { en: "Near you", fr: "Près de vous", "zh-Hans": "您附近" },
   museum_featured_label: { en: "Featured guides", fr: "Guides sélectionnés", "zh-Hans": "精选导览" },
   museum_results_label: { en: "Museum directory", fr: "Répertoire des musées", "zh-Hans": "博物馆目录" },
   museum_curated_label: { en: "Curated guide", fr: "Guide éditorial", "zh-Hans": "精选导览" },

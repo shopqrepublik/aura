@@ -23,6 +23,7 @@
     "test:landing-cta": "node scripts/landing-cta-regression.mjs",
     "test:direct-scanner": "node scripts/direct-scanner-regression.mjs",
     "test:museum-context": "node scripts/museum-context-regression.mjs",
+    "test:museum-location": "node --no-warnings scripts/museum-location-regression.mjs && node scripts/museum-choice-regression.mjs",
     "test:ai-result": "node scripts/ai-result-regression.mjs",
     "test:homepage": "node scripts/homepage-regression.mjs",
     "check:comparison-freshness": "node scripts/check-comparison-freshness.mjs",

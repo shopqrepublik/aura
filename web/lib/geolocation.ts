@@ -2,20 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getMuseums, type Museum } from "./api";
+import museumPlaces from "./data/museum-places.json";
+import { locateMuseum, type MuseumPlace } from "./museum-location";
 
-function haversineDistanceMeters(
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number }
-): number {
-  const R = 6_371_000; // Earth radius, meters
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const lat1 = toRad(a.lat);
-  const lat2 = toRad(b.lat);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
+const PLACES: Record<string, MuseumPlace> = museumPlaces.places;
+/** A first position worse than this is worth asking for a better one. */
+const GOOD_ACCURACY_M = 30;
 
 // "checking" and "manual-prompt" render identically in the chip (both are
 // the honest "we don't know yet / didn't confirm via GPS" state) --
@@ -25,11 +17,10 @@ function haversineDistanceMeters(
 // under the user's finger mid-tap.
 export type MuseumStatus = "checking" | "detected" | "manual-prompt" | "manual-confirmed";
 
-// Phase 2 §1 -- generalized from a single hardcoded Musée d'Orsay coordinate
-// pair to "nearest museum, in ITS OWN geofence_radius_m, out of whatever the
-// backend's /v1/museums returns". Adding a second real museum is then a
-// database row (backend/scripts/init_db.py's seed block), not a code change
-// here -- this hook and the endpoint it calls are what make that true.
+// Museums come from the backend's /v1/museums. Where they really stand comes from
+// lib/data/museum-places.json when that was checked, and from the directory
+// otherwise. A position that fits several museums, or is too vague, names none:
+// `nearby` lists the possible ones for the visitor to choose from.
 export function useMuseumDetection({ enabled = true }: { enabled?: boolean } = {}) {
   // Always starts "checking" on BOTH server and client -- a lazy
   // initializer branching on `typeof navigator !== "undefined"` looked safe
@@ -46,6 +37,7 @@ export function useMuseumDetection({ enabled = true }: { enabled?: boolean } = {
   const [status, setStatus] = useState<MuseumStatus>("checking");
   const [museums, setMuseums] = useState<Museum[]>([]);
   const [museum, setMuseum] = useState<Museum | null>(null);
+  const [nearby, setNearby] = useState<Museum[]>([]);
   const manualChosen = useRef(false);
 
   useEffect(() => {
@@ -70,32 +62,21 @@ export function useMuseumDetection({ enabled = true }: { enabled?: boolean } = {
         // position that isn't within ANY known museum's own radius both just
         // fall back to manual confirmation (§4.1 -- GPS/geofence OR manual,
         // both valid paths).
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
+        const locate = (retry: boolean) => navigator.geolocation.getCurrentPosition(
+          ({ coords }) => {
             if (cancelled || manualChosen.current) return;
-            const here = { lat: position.coords.latitude, lng: position.coords.longitude };
-            // Nearest-within-its-own-radius, not just nearest overall -- a
-            // visitor 2km from museum A and 3km from museum B is inside
-            // neither's geofence and should still get "manual-prompt", not
-            // a false "detected" for whichever happens to be closer.
-            let nearest: { m: Museum; distance: number } | null = null;
-            for (const m of list) {
-              if (m.lat == null || m.lng == null) continue;
-              const distance = haversineDistanceMeters(here, { lat: m.lat, lng: m.lng });
-              if (distance <= m.geofence_radius_m && (!nearest || distance < nearest.distance)) {
-                nearest = { m, distance };
-              }
-            }
-            if (nearest) {
-              setMuseum(nearest.m);
-              setStatus("detected");
-            } else {
-              setStatus("manual-prompt");
-            }
+            const accuracy = coords.accuracy ?? 0;
+            const found = locateMuseum({ lat: coords.latitude, lng: coords.longitude, accuracy }, list, PLACES);
+            setNearby(found.nearby);
+            setMuseum(found.museum);
+            setStatus(found.museum ? "detected" : "manual-prompt");
+            // The first position is often a rough one from the network.
+            if (!found.museum && retry && accuracy > GOOD_ACCURACY_M) locate(false);
           },
-          () => { if (!manualChosen.current) setStatus("manual-prompt"); },
-          { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
+          () => { if (!cancelled && retry && !manualChosen.current) setStatus("manual-prompt"); },
+          { enableHighAccuracy: true, timeout: retry ? 10_000 : 20_000, maximumAge: retry ? 60_000 : 0 }
         );
+        locate(true);
       })
       .catch(() => {
         if (!cancelled) setStatus("manual-prompt");
@@ -107,17 +88,13 @@ export function useMuseumDetection({ enabled = true }: { enabled?: boolean } = {
     };
   }, [enabled]);
 
-  // Defaults to the first museum in the list when the sheet doesn't specify
-  // one (today there's only ever one real row, so this matches the old
-  // hardcoded-Orsay behavior exactly) -- a real "which one did you mean"
-  // picker only matters once a second museum actually exists, which is
-  // explicitly a separate decision (not this task's scope).
-  const confirmManually = (museumId?: string) => {
+  const confirmManually = (museumId: string) => {
+    const picked = museums.find((m) => m.id === museumId);
+    if (!picked) return;
     manualChosen.current = true;
-    const picked = (museumId ? museums.find((m) => m.id === museumId) : undefined) ?? museums[0] ?? null;
     setMuseum(picked);
     setStatus("manual-confirmed");
   };
 
-  return { status, museums, museum, confirmManually };
+  return { status, museums, museum, nearby, confirmManually };
 }

@@ -162,11 +162,13 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      setState({
+      // Saved again at once: the empty visit opened before this has replaced it.
+      const restored = {
         ...stored,
         ...(options?.initialLocale ? { locale: options.initialLocale } : {}),
         ...(options?.directToScanner && stored.visitStarted ? { screen: "camera" as Screen } : {}),
-      });
+      };
+      setState(() => persistVisitState(restored));
     });
     return () => { cancelled = true; };
     // Entry behavior is fixed for the lifetime of an app mount.
@@ -195,6 +197,15 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
   }, []);
   const setLocale = useCallback((locale: Locale) => setState((s) => persistVisitState({ ...s, locale })), []);
   const setMode = useCallback((mode: Mode) => setState((s) => ({ ...s, mode })), []);
+
+  const setMuseumContext = useCallback((museum: MuseumRecord, museumCity: string | null) => {
+    museumContextRef.current = { id: museum.id, name: museum.name, city: museumCity };
+    setState((s) => {
+      const context = { museumId: museum.id, museumName: museum.name, museumCity, museumRecord: museum };
+      if (s.museumRecord && s.museumRecord.id !== museum.id && s.seen.length) return persistVisitState({ ...nextMuseumVisit(s), ...context });
+      return persistVisitState({ ...s, ...context, ...activity(s) });
+    });
+  }, []);
 
   // Phase 2 §1 -- museumId comes from HomeScreen's useMuseumDetection
   // (detected via GPS or manually confirmed), not a hardcoded constant.
@@ -234,17 +245,14 @@ export function useElyioApp(options?: { directToScanner?: boolean; initialLocale
       }
       return s;
     });
+    // Continuing a visit: a museum named since then counts. A position does not
+    // replace the visitor's own choice.
+    const known = state.museumRecord;
+    if (state.visitStarted && museumRecord && (known?.id !== museumRecord.id ? museumRecord.chosen || !known?.chosen : known.chosen && !museumRecord.chosen)) {
+      setMuseumContext(museumRecord, museumCity || null);
+    }
     goto("camera");
-  }, [goto, state.locale]);
-
-  const setMuseumContext = useCallback((museum: MuseumRecord, museumCity: string | null) => {
-    museumContextRef.current = { id: museum.id, name: museum.name, city: museumCity };
-    setState((s) => {
-      const context = { museumId: museum.id, museumName: museum.name, museumCity, museumRecord: museum };
-      if (s.museumRecord && s.museumRecord.id !== museum.id && s.seen.length) return persistVisitState({ ...nextMuseumVisit(s), ...context });
-      return persistVisitState({ ...s, ...context, ...activity(s) });
-    });
-  }, []);
+  }, [goto, setMuseumContext, state.locale, state.museumRecord, state.visitStarted]);
 
   const recognizeFrame = useCallback(async (imageBase64: string) => {
     const latestMuseum = museumContextRef.current;

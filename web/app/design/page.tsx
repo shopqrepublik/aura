@@ -9,6 +9,7 @@ import CameraScreen from "@/components/screens/CameraScreen";
 import CardScreen from "@/components/screens/CardScreen";
 import ProgressScreen from "@/components/screens/ProgressScreen";
 import RecapScreen from "@/components/screens/RecapScreen";
+import MuseumLocationCheck from "./MuseumLocationCheck";
 import { getArtwork } from "@/lib/artworks";
 import { artworkArtistDisplayName } from "@/lib/artist-display";
 import { tt } from "@/lib/i18n";
@@ -408,6 +409,11 @@ export default function LandingPage() {
             </div>
           ))}
         </div>
+      </section>
+
+      <section id="museum-location" className="border-t border-black/[0.06] px-4 py-12">
+        <h2 className="mb-6 text-center text-[32px] font-bold tracking-[-0.04em]">Museum detection</h2>
+        <MuseumLocationCheck />
       </section>
 
       <section

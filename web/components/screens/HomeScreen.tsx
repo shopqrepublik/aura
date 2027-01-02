@@ -71,14 +71,14 @@ export default function HomeScreen({
   // Phase 2 §1 -- takes the resolved museum id (detected via GPS or
   // manually confirmed from useMuseumDetection below) instead of assuming
   // a single hardcoded museum.
-  onStartVisit: (museumId: string, museumName?: string | null, museumCity?: string | null, museumRecord?: MuseumRecord | null) => void;
+  onStartVisit: (museumId: string | null, museumName?: string | null, museumCity?: string | null, museumRecord?: MuseumRecord | null) => void;
   onSetLocale: (locale: AppState["locale"]) => void;
   onOpenJourney: () => void;
 }) {
-  const { status: museumStatus, museums, museum, confirmManually } = useMuseumDetection();
-  const activeMuseum = museum ?? museums[0] ?? null;
-  const activeMuseumName = activeMuseum?.name ?? "";
-  const [showConfirm, setShowConfirm] = useState(false);
+  const { status: museumStatus, museums, museum, nearby, confirmManually } = useMuseumDetection();
+  // Never a default: an unknown museum is asked for, not assumed.
+  const activeMuseum = museum ?? museums.find((m) => m.id === state.museumRecord?.id) ?? null;
+  const activeMuseumName = activeMuseum?.name ?? tt("museum_select_prompt", state.locale);
   const [showMuseumSheet, setShowMuseumSheet] = useState(false);
   const [museumSearch, setMuseumSearch] = useState("");
   const [iosInstallDismissed, setIosInstallDismissed] = useState(() =>
@@ -99,7 +99,7 @@ export default function HomeScreen({
   // is also a valid returning-visitor signal.
   const hasDemonstratedValue = seenArtworks.length > 0;
   const shouldShowIosInstallHint = hasDemonstratedValue && isIosSafari && !installed && !iosInstallDismissed;
-  const activeMuseumLocation = museumLocationLabel(activeMuseum);
+  const activeMuseumLocation = activeMuseum ? museumLocationLabel(activeMuseum) : "";
   const activeMuseumExperience = tt(museumExperienceKey(activeMuseum), state.locale);
   const featuredMuseums = useMemo(() => {
     // Backend ordering is data-backed through InstitutionProfile.
@@ -223,7 +223,7 @@ export default function HomeScreen({
             aria-label={statusText}
             onClick={(e) => {
               e.stopPropagation();
-              if (museumStatus === "manual-prompt") setShowConfirm((v) => !v);
+              setShowMuseumSheet(true);
             }}
             className="shrink-0 flex items-center justify-center"
             style={{ width: 24, height: 24, margin: "-8.5px" }}
@@ -247,32 +247,6 @@ export default function HomeScreen({
           {statusText}
         </span>
 
-        {showConfirm && (
-          <div className="absolute top-[54px] left-6 w-[240px] rounded-[16px] bg-[#FDFBF7] shadow-[0_12px_32px_rgba(0,0,0,0.2)] p-3 z-30">
-            <p className="text-[13px] font-semibold text-[#181714] text-center leading-[18px]">
-              {tt("museum_confirm_question", state.locale).replace("{museum}", activeMuseumName)}
-            </p>
-            <div className="mt-2.5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowConfirm(false)}
-                className="flex-1 h-[32px] rounded-full bg-[#EDE6DA] text-[12px] font-semibold text-[#181714]"
-              >
-                {tt("museum_confirm_not_now", state.locale)}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  confirmManually();
-                  setShowConfirm(false);
-                }}
-                className="flex-1 h-[32px] rounded-full bg-[#181714] text-[12px] font-semibold text-white"
-              >
-                {tt("museum_confirm_yes", state.locale)}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Hero statement -- first-use (§4/§5) or Continue-visit (§17) */}
@@ -292,7 +266,7 @@ export default function HomeScreen({
             style={editorial}
             className="mt-2 text-[clamp(30px,8vw,38px)] leading-[1.05] font-medium tracking-[-0.03em] text-[#181714]"
           >
-            {tt("continue_visit_heading", state.locale).replace("{museum}", activeMuseumName)}
+            {activeMuseum ? tt("continue_visit_heading", state.locale).replace("{museum}", activeMuseumName) : tt("continue_visit_button", state.locale)}
           </h1>
           {seenArtworks.length > 0 && (
             <p className="mt-2 text-[15px] leading-[21px] text-[#4F4C46]">
@@ -346,7 +320,7 @@ export default function HomeScreen({
         <button
           type="button"
           onClick={() => {
-            if (activeMuseum) onStartVisit(activeMuseum.id, activeMuseum.name, activeMuseum.city || activeMuseum.region || null, museumRecord(museum, museumStatus !== "detected"));
+            onStartVisit(museum?.id ?? null, museum?.name, museum?.city || museum?.region || null, museumRecord(museum, museumStatus !== "detected"));
           }}
           className="w-full h-[58px] px-5 rounded-[14px] bg-[#181714] text-[#FAF6ED] flex items-center justify-between shadow-[0_9px_24px_rgba(21,18,14,0.16)] active:scale-[0.985] transition-transform"
         >
@@ -420,8 +394,8 @@ export default function HomeScreen({
             {activeMuseumName}
           </div>
           <div className="text-[13px] text-[#67635C]">
-            {tt("home_museum_context", state.locale)
-              .replace("{city}", activeMuseum?.city || activeMuseum?.country_code || "Museum")
+            {activeMuseum && tt("home_museum_context", state.locale)
+              .replace("{city}", activeMuseum.city || activeMuseum.country_code || "Museum")
               .replace("{experience}", activeMuseumExperience)}
           </div>
         </div>
@@ -510,6 +484,26 @@ export default function HomeScreen({
               placeholder={tt("museum_search_placeholder", state.locale)}
               className="mt-3 w-full h-[42px] rounded-[14px] bg-[#F3EDE4] border border-[rgba(30,27,22,0.08)] px-3 text-[14px] text-[#181714] outline-none"
             />
+
+            {!museumSearch.trim() && nearby.length > 0 && (
+              <div className="mt-5" data-nearby-museums>
+                <div className="text-[10px] font-semibold tracking-[0.15em] uppercase text-[#8B867E] mb-1">
+                  {tt("museum_nearby_label", state.locale)}
+                </div>
+                {nearby.map((m) => (
+                  <MuseumRow
+                    key={m.id}
+                    museum={m}
+                    locale={state.locale}
+                    onSelect={() => {
+                      track("museum_selected", { museum_id: m.id, experience_level: m.experience_level, city: m.city, source: "nearby" });
+                      confirmManually(m.id);
+                      setShowMuseumSheet(false);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
             {!museumSearch.trim() && featuredMuseums.length > 0 && (
               <div className="mt-5">
