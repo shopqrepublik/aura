@@ -105,6 +105,7 @@ from .catalog import (  # noqa: E402
     InstitutionRuntimeConfig,
     aggregate_eligible_value,
     count_catalog_artworks,
+    count_catalog_artworks_by_institution,
     get_catalog_artwork,
     get_catalog_artworks_by_ids,
     get_recognition_candidates,
@@ -2946,25 +2947,7 @@ def list_museums(
         row for row in rows
         if allow_controlled or (row.content_policy or {}).get("controlled_preview_only") is not True
     ]
-    museum_ids = [row.id for row in rows]
-    counts = {
-        museum_id: count
-        for museum_id, count in (
-            db.query(Artwork.museum_id, func.count(Artwork.id))
-            .filter(Artwork.museum_id.in_(museum_ids))
-            .group_by(Artwork.museum_id)
-            .all()
-            if museum_ids
-            else []
-        )
-    }
-    for museum_id in museum_ids:
-        try:
-            counts[museum_id] = count_catalog_artworks(db, museum_id)
-        except InstitutionNotReadyError:
-            # Directory remains available while diagnostics expose the missing
-            # profile; recognition itself still fails closed.
-            counts[museum_id] = 0
+    counts = count_catalog_artworks_by_institution(db, [row.id for row in rows])
     return [
         MuseumOut(
             id=row.id,
