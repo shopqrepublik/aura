@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -428,6 +428,50 @@ def get_catalog_artworks_by_ids(db: Session, museum_id: str, artwork_ids: Iterab
         raise
     except Exception as exc:
         raise CatalogUnavailableError(f"catalog artwork list lookup failed for museum_id={museum_id!r}: {exc}") from exc
+
+
+def count_catalog_artworks_by_institution(db: Session, institution_ids: Iterable[str]) -> dict[str, int]:
+    """count_catalog_artworks() for the whole directory in a fixed number of queries.
+
+    Counting museum by museum took several round trips each, which added up to
+    half a minute for the public list. An institution that is not ready counts
+    as 0: the directory stays available, recognition itself still fails closed.
+    """
+    ids = list(institution_ids)
+    counts = dict.fromkeys(ids, 0)
+    if not ids:
+        return counts
+    # Both lists stay referenced, so the db.get() calls in
+    # get_institution_runtime_config() are answered by the session.
+    institutions = db.query(Institution).filter(Institution.id.in_(ids)).all()
+    profiles = db.query(InstitutionProfile).filter(InstitutionProfile.institution_id.in_(ids)).all()
+    known = {row.id for row in institutions}
+    versions: dict[str, str] = {}
+    whole_collection: list[str] = []
+    for profile in profiles:
+        if profile.institution_id not in known:
+            continue
+        try:
+            config = get_institution_runtime_config(db, profile.institution_id)
+        except InstitutionNotReadyError:
+            continue
+        if config.candidate_universe == "ACTIVE_CATALOG":
+            versions[config.institution_id] = config.visitor_catalog_version
+        elif config.candidate_universe == "INSTITUTION_ARTWORKS":
+            whole_collection.append(config.institution_id)
+    if versions:
+        rows = (
+            db.query(ArtworkCatalogMembership.museum_id, ArtworkCatalogMembership.catalog_version, func.count())
+            .filter(ArtworkCatalogMembership.museum_id.in_(versions), ArtworkCatalogMembership.active.is_(True))
+            .group_by(ArtworkCatalogMembership.museum_id, ArtworkCatalogMembership.catalog_version)
+        )
+        for museum_id, version, count in rows:
+            if versions[museum_id] == version:
+                counts[museum_id] = count
+    if whole_collection:
+        rows = db.query(Artwork.museum_id, func.count()).filter(Artwork.museum_id.in_(whole_collection)).group_by(Artwork.museum_id)
+        counts.update({museum_id: count for museum_id, count in rows})
+    return counts
 
 
 def count_catalog_artworks(db: Session, museum_id: str, catalog_version: Optional[str] = None) -> int:
