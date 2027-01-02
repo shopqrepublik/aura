@@ -108,19 +108,27 @@ html, body {
   animation: scan-glow 1.6s ease-in-out infinite;
 }
 
-@keyframes scan-ring {
-  to { transform: rotate(360deg); }
+/* Scan progress (components/ui/ScanProgress.tsx): the captured photo turns from
+   grey to colour inside the viewfinder frame (264 x 352). One 30 s timeline,
+   the client's recognition timeout, shared by picture, line and bar. */
+.scan-develop { clip-path: inset(calc(50% - 176px) calc(50% - 132px) calc(50% + 176px - 352px * var(--scan)) round 8px); }
+.scan-develop-line { transform: translateY(calc(100% * var(--scan))); }
+.scan-develop-bar { transform: scaleX(var(--scan)); }
+.scan-develop, .scan-develop-line, .scan-develop-bar { --scan: .5; animation: scan-progress 30s linear both; }
+@property --scan { syntax: "<number>"; inherits: false; initial-value: .5; }
+@keyframes scan-progress {
+  0% { --scan: 0; }
+  10% { --scan: .36; }
+  20% { --scan: .6; }
+  33% { --scan: .8; }
+  50% { --scan: .91; }
+  100% { --scan: .97; }
 }
-.animate-scan-ring {
-  animation: scan-ring 1s linear infinite;
-}
-
-@keyframes scan-dot {
-  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
-  40% { opacity: 1; transform: scale(1); }
-}
-.animate-scan-dot {
-  animation: scan-dot 1.2s ease-in-out infinite;
+@keyframes scan-question { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.scan-question { animation: scan-question .5s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .scan-develop, .scan-develop-line { --scan: 1; animation: none; }
+  .scan-question { animation: none; }
 }
 /* Consent stays independent of product state and above the installed-PWA shell. */
 .ga-consent {
