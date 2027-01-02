@@ -97,6 +97,44 @@ assert(founder && founder.count === 1 && founder.category === "easter_egg", "Fou
 const coreReadiness = engine.catalogReadiness();
 assert(coreReadiness.ready === true && coreReadiness.eligibleCount === 15, "Wave 1 must satisfy the launch readiness matrix");
 
+// Visitors press Surprise Me many times and switch modes, often without a
+// detected museum: no row may repeat inside a set, on the real catalogue.
+const CORE = JSON.parse(fs.readFileSync(path.join(process.cwd(), "lib", "data", "comparison-v2.2-core.json"), "utf8")).comparisons;
+const surpriseSets = {};
+for (const locale of ["en", "fr", "zh-Hans"]) for (const city of [null, "", "vienna", "paris", "london", "new york"]) for (const mode of ["normal", "simple", "kids"]) {
+  const seen = new Set();
+  for (let visit = 0; visit < 12; visit += 1) {
+    let previous = [];
+    for (let press = 0; press <= 10; press += 1) {
+      const where = `${locale}/${city}/${mode} visit ${visit} press ${press}`;
+      const set = engine.resolveV22Set({ artworkId: `art-${visit}`, estimatedEur: 30_000_000, mode, city, sessionId: `s-${visit}`, surpriseCounter: press, excludeIds: previous, locale });
+      assert(set, `${where}: no set`);
+      const ids = Array.from(set.rows, (row) => row.id);
+      assert(ids.length === (mode === "simple" ? 2 : 3) && new Set(ids).size === ids.length, `${where}: repeated row in ${ids}`);
+      for (const row of set.rows) {
+        const source = CORE.find((item) => item.id === row.id);
+        assert(source.status === "VERIFIED" && row.count === 30_000_000 / source.calculation_price_eur, `${where}: ${row.id} price`);
+        assert(row.label === source.labels[locale], `${where}: ${row.id} label`);
+        if (!["paris", "london", "new york"].includes(city)) assert(source.cities.includes("global"), `${where}: ${row.id} is not a global reference`);
+      }
+      // Kids has three verified references in total, so its set cannot change yet.
+      if (press && mode !== "kids") assert(ids.some((id) => !previous.includes(id)), `${where}: Surprise Me changed nothing`);
+      seen.add([...ids].sort().join());
+      previous = ids;
+    }
+  }
+  if (locale === "en") surpriseSets[`${city}/${mode}`] = seen.size;
+}
+// Switching the mode keeps the exclusions of the previous mode.
+for (let visit = 0; visit < 50; visit += 1) {
+  let previous = [];
+  ["normal", "normal", "simple", "kids", "normal", "simple", "normal", "normal", "kids"].forEach((mode, press) => {
+    const ids = Array.from(engine.resolveV22Set({ artworkId: `m-${visit}`, estimatedEur: 30_000_000, mode, city: null, sessionId: "m", surpriseCounter: press, excludeIds: previous, locale: "en" }).rows, (row) => row.id);
+    assert(new Set(ids).size === ids.length, `mode switch to ${mode}: repeated row in ${ids}`);
+    previous = ids;
+  });
+}
+
 const remoteItems = engine.COMPARISON_V22_REMOTE_IDS.map((id) => ref(id, "pop", ["normal"], ["global"], 100));
 const validPack = { version: "1.0", schema_version: "2.2", pack_id: "test-pack", expires_at: "2030-01-01", allowlist: true, source_required: true, comparisons: remoteItems };
 assert(remote.validateRemotePack(validPack).valid, "valid remote pack");
@@ -108,4 +146,4 @@ assert((await remote.loadRemotePack({ url: "https://packs.elyio.test/v1.json" })
 remoteContext.fetch = async () => { throw new Error("unavailable"); };
 assert((await remote.loadRemotePack({ url: "https://packs.elyio.test/v1.json" }))?.pack_id === "test-pack", "last-known-good remote fallback");
 
-console.log(JSON.stringify({ passed: true, coreReadiness, sessionVariations: sessions.size, punchlineRates, founderExample: founder.text, remotePack: "PASS" }, null, 2));
+console.log(JSON.stringify({ passed: true, coreReadiness, sessionVariations: sessions.size, punchlineRates, surpriseSets, founderExample: founder.text, remotePack: "PASS" }, null, 2));
