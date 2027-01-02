@@ -45,6 +45,7 @@ try {
       museums: [...document.querySelectorAll(".hp-directory a")].map((link) => link.getAttribute("href")),
       cities: [...document.querySelectorAll(".hp-city h3")].map((city) => city.textContent),
       counts: [...document.querySelectorAll(".hp-presence li strong")].map((count) => Number(count.textContent)),
+      comparisons: [...document.querySelectorAll(".hp-compare li")].map((row) => [row.children[0].textContent, row.children[1].textContent]),
       internal: [...document.querySelectorAll('a[href^="/"]')].map((link) => link.getAttribute("href")),
       images: [...document.querySelectorAll("img")].map((image) => [image.alt, image.loading]),
       jsonLd: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent),
@@ -73,6 +74,8 @@ try {
     assert.notEqual(seo.images[0][1], "lazy", "hero image must not be lazy");
     assert.ok(!/0[.,]8 ?s/.test(seo.text), "unsupported speed claim");
     if (locale !== "en") assert.ok(!/\b(the|your|with|museum guide|painting)\b/i.test(seo.text.replace(/The National Gallery|Victoria and Albert Museum/g, "")), `English text on /${locale}`);
+    assert.equal(seo.comparisons.length, 3);
+    for (const [count, label] of seo.comparisons) assert.ok(/\d/.test(count) && !count.includes(label), `comparison "${count}" / "${label}"`);
     museumLinks[locale] = seo.museums;
     for (const href of new Set(seo.internal.filter((link) => !link.startsWith("/visit")))) {
       const target = await fetch(`${baseUrl}${href}`, { redirect: "manual" });
@@ -118,8 +121,12 @@ try {
   const rows = () => page.locator(".hp-compare").innerText();
   const first = await rows();
   const seen = new Set([first]);
-  for (let press = 0; press < 12; press += 1) { await page.getByRole("button", { name: "Surprise me" }).click(); seen.add(await rows()); }
-  assert.ok(seen.size >= 4, `only ${seen.size} comparison sets`);
+  const surprise = page.getByRole("button", { name: "Surprise me" });
+  // Engine V2.0 has a single set for this amount, and then there is no button.
+  if (process.env.NEXT_PUBLIC_COMPARISON_ENGINE_VERSION === "2.2" || (await surprise.count())) {
+    for (let press = 0; press < 12; press += 1) { await surprise.click(); seen.add(await rows()); }
+    assert.ok(seen.size >= 4, `only ${seen.size} comparison sets`);
+  }
   await page.getByRole("button", { name: "Reveal a clue" }).click();
   assert.ok(await page.getByText("two more figures in the doorway").isVisible());
   await page.getByRole("button", { name: "Copy this example" }).click();

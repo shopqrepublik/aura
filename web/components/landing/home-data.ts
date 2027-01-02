@@ -57,12 +57,13 @@ export function comparisonSets(locale: SeoLocale, categories: Record<string, str
   const resolve = (mode: Mode, surpriseCounter: number, fixedIds?: string[]) =>
     resolveScaleComparisonsForAmount(EXAMPLE_MILLIONS, "EUR_MILLION", language, mode, undefined, { city: "paris", artworkId: "homepage-example", sessionId: "homepage", surpriseCounter, fixedIds })
       .filter((row) => row.monetary)
-      .map((row): ComparisonRow => ({ id: row.referenceId, count: row.countLabel.replace(/^~\s*/, "≈ "), label: row.label, category: categories[row.category] }));
-  const sets = [resolve("normal", 0, ["ferrari_supercar", "big_mac", "paris_moulin_rouge"]), resolve("kids", 1)];
+      // Engine V2.0, used where no version is configured, repeats the label in the count.
+      .map((row): ComparisonRow => ({ id: row.referenceId, count: row.countLabel.replace(row.label, "").replace(/^~\s*/, "≈ ").trim(), label: row.label, category: categories[row.category] }));
   const key = (rows: ComparisonRow[]) => rows.map((row) => row.id).sort().join();
-  for (let counter = 1; counter <= 40 && sets.length < SETS; counter += 1) {
-    const next = resolve("normal", counter);
-    if (next.length && !sets.some((rows) => key(rows) === key(next))) sets.push(next);
-  }
-  return sets.filter((rows) => rows.length);
+  const sets: ComparisonRow[][] = [];
+  const add = (rows: ComparisonRow[]) => { if (rows.length && !sets.some((set) => key(set) === key(rows))) sets.push(rows); };
+  add(resolve("normal", 0, ["ferrari_supercar", "big_mac", "paris_moulin_rouge"]));
+  add(resolve("kids", 1));
+  for (let counter = 1; counter <= 40 && sets.length < SETS; counter += 1) add(resolve("normal", counter));
+  return sets;
 }
