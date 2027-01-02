@@ -2,7 +2,7 @@ import { artworkArtistDisplayName } from "./artist-display";
 import { artistIdentity } from "./artwork-identity";
 import type { Journey, JourneyWork } from "./art-journey";
 import { resolveTitle } from "./artworks";
-import { cardImage, shareableUrl, type ShareableImage } from "./image-rights";
+import { cardImage, rememberedPhoto, shareableUrl, type ShareableImage } from "./image-rights";
 import type { ShareCardData } from "./share-card";
 import { SHARE_COPY } from "./share-copy";
 import type { Artwork, Locale } from "./types";
@@ -11,7 +11,7 @@ import type { VisitComparison } from "./visit-comparison";
 import { valueCoverage, type VisitAchievement, type VisitGameSummary } from "./visit-game";
 import { journeyTitle, museumName } from "./visit-names";
 
-interface NamedMuseum { id: string; name: string }
+interface NamedMuseum { id: string; name: string; chosen?: true }
 
 /** "Title, Artist"; an unknown artist is left out. */
 const credit = (title: string, artist: string | null, locale: Locale) =>
@@ -35,6 +35,7 @@ export function recapCard(game: VisitGameSummary, featured: Artwork | null, muse
     type: "recap",
     locale,
     kicker: museum ? museumName(museum, locale) : undefined,
+    source: museum?.chosen ? copy.chosenMuseum : undefined,
     headline: total
       ? { before: copy.discovered, main: total, after: copy.worthOfArt }
       : { before: locale === "zh-Hans" ? "我发现了" : copy.discovered, main: copy.artworks(artworksCount), after: museum ? copy.at(museumName(museum, locale)) : copy.inOneVisit },
@@ -56,6 +57,7 @@ export function discoveryCard(artwork: Artwork, museum: NamedMuseum | null, comp
     type: "discovery",
     locale,
     kicker: museum ? museumName(museum, locale) : undefined,
+    source: museum?.chosen ? copy.chosenMuseum : undefined,
     headline: {
       before: locale === "zh-Hans" ? "我发现了" : copy.discovered,
       main: resolveTitle(artwork, locale),
@@ -73,7 +75,7 @@ export function journeyImages(journey: Journey): ShareableImage[] {
   const withImage = (works: JourneyWork[]) => works.filter((work) => work.image);
   const perMuseum = journey.museums.flatMap((museum) => withImage(museum.works).slice(-1));
   const works = [...new Set([...withImage(journey.favorites), ...perMuseum, ...withImage(journey.works).reverse()])];
-  return works.slice(0, 2).map((work) => shareableUrl(work.image) || { url: work.image!, credit: null });
+  return works.slice(0, 2).map((work) => shareableUrl(work.image) || { url: rememberedPhoto(work.id) || work.image!, credit: null });
 }
 
 export function journeyCard(journey: Journey, achievement: VisitAchievement | null, locale: Locale): ShareCardData {
@@ -85,6 +87,7 @@ export function journeyCard(journey: Journey, achievement: VisitAchievement | nu
     images: journeyImages(journey),
     cells: journeyCells(journey, locale),
     museums: journey.museums.map((museum) => museumName(museum, locale)),
+    source: journey.museums.some((museum) => museum.chosen) ? copy.chosenMuseums : undefined,
     line: journey.value ? `${journey.value.text}  ·  ${copy.indicative}` : [copy.artworks(journey.works.length), ...(journey.artists ? [copy.artists(journey.artists)] : [])].join("  ·  "),
     note: journey.value ? valueCoverage(journey.value.works, journey.works.length, locale) : undefined,
     achievement: achievement ? { icon: achievement.icon, title: achievement.title } : undefined,

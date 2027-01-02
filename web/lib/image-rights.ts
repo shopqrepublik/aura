@@ -39,6 +39,9 @@ export function rememberPhoto(artworkId: string, dataUrl: string | null | undefi
   if (photos.size > 20) photos.delete(photos.keys().next().value!);
 }
 
+/** The sharp photo while it is in memory. */
+export const rememberedPhoto = (artworkId: string) => photos.get(artworkId);
+
 export function cardImage(artwork: Artwork): ShareableImage | null {
   const catalogue = shareableImage(artwork);
   if (catalogue) return catalogue;

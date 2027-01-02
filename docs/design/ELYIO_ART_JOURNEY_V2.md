@@ -17,7 +17,8 @@
 
 - A museum is named or counted only if the position was inside its geofence or
   the visitor chose it (`museumRecord`). The default museum of the home screen
-  and opened museum guides never count.
+  and opened museum guides never count. A museum the visitor chose is marked as
+  such on the recap, in the journey and on the cards until a position confirms it.
 - One artwork counts once, in a visit and in the journey. Two catalogue records
   are never merged; AI results are merged when artist and title match.
 - Time is the time between actions; a pause over 20 minutes is not counted.

@@ -346,7 +346,7 @@ export default function HomeScreen({
         <button
           type="button"
           onClick={() => {
-            if (activeMuseum) onStartVisit(activeMuseum.id, activeMuseum.name, activeMuseum.city || activeMuseum.region || null, museumRecord(museum));
+            if (activeMuseum) onStartVisit(activeMuseum.id, activeMuseum.name, activeMuseum.city || activeMuseum.region || null, museumRecord(museum, museumStatus !== "detected"));
           }}
           className="w-full h-[58px] px-5 rounded-[14px] bg-[#181714] text-[#FAF6ED] flex items-center justify-between shadow-[0_9px_24px_rgba(21,18,14,0.16)] active:scale-[0.985] transition-transform"
         >

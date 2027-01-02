@@ -173,7 +173,7 @@ export default function ElyioApp({
     // One position fix is applied once: after "New visit" it may be outdated.
     if (appliedMuseum.current === detection.museum) return;
     appliedMuseum.current = detection.museum;
-    if (state.museumRecord?.id === detection.museum.id) return;
+    if (state.museumRecord?.id === detection.museum.id && !state.museumRecord.chosen) return;
     actions.setMuseumContext(museumRecord(detection.museum)!, detection.museum.city || detection.museum.region || null);
   }, [actions, detection.museum, detection.status, directToScanner, state.museumRecord, state.visitStarted]);
 
@@ -248,7 +248,7 @@ export default function ElyioApp({
               frame). One CameraScreen instance now survives that
               transition untouched. */}
           {screens}
-          {directToScanner && state.visitStarted && !state.museumRecord && (state.screen === "camera" || state.screen === "card") && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museumRecord(museum)!, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
+          {directToScanner && state.visitStarted && !state.museumRecord && (state.screen === "camera" || state.screen === "card") && detection.status === "manual-prompt" && detection.museums.length > 0 && <OptionalMuseumPicker locale={state.locale} museums={detection.museums} onSelect={(museum) => { actions.setMuseumContext(museumRecord(museum, true)!, museum.city || museum.region || null); track("museum_selected", { museum_id: museum.id, source: "scanner_optional" }); }} />}
         </div>
       </div>
     </main>

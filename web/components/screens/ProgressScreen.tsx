@@ -106,7 +106,7 @@ export default function ProgressScreen({
         )}
 
         <section className="mt-6 grid grid-cols-2 gap-3">
-          <VisitMomentCard valueMoment={valueMoment} />
+          <VisitMomentCard valueMoment={valueMoment} disclaimer={SHARE_COPY[state.locale].disclaimer} />
           <div className="rounded-[16px] bg-[#FBF8F2] border border-[rgba(24,23,20,0.06)] p-4 min-h-[132px]">
             <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#67635C]">
               <Heart className="w-3.5 h-3.5" />
@@ -225,7 +225,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-function VisitMomentCard({ valueMoment }: { valueMoment: VisitValueMoment }) {
+function VisitMomentCard({ valueMoment, disclaimer }: { valueMoment: VisitValueMoment; disclaimer: string }) {
   return (
     <div className="rounded-[16px] bg-[#FBF8F2] border border-[rgba(24,23,20,0.06)] p-4 min-h-[132px]">
       <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#67635C]">
@@ -237,7 +237,7 @@ function VisitMomentCard({ valueMoment }: { valueMoment: VisitValueMoment }) {
       ) : (
         <>
           <div className="mt-3 text-[24px] leading-none font-medium text-[#181714] tabular-nums" style={editorial}>{valueMoment.valueText}</div>
-          <div className="mt-2 text-[12px] leading-[16px] text-[#67635C]">{valueMoment.subtitle}{valueMoment.coverage && <><br />{valueMoment.coverage}</>}</div>
+          <div className="mt-2 text-[12px] leading-[16px] text-[#67635C]">{valueMoment.subtitle}{valueMoment.coverage && <><br />{valueMoment.coverage}</>}{valueMoment.range && <><br />{disclaimer}</>}</div>
         </>
       )}
     </div>

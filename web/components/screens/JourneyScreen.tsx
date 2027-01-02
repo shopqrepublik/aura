@@ -72,7 +72,7 @@ export default function JourneyScreen({ state, seenArtworks, onBack, onScan }: {
             {journey.value && (
               <section className="mt-4 rounded-[14px] bg-gradient-to-b from-[#F9EBD3] to-[#F0DFC2] px-4 py-3 text-[#181714]">
                 <div className="text-[clamp(28px,9vw,40px)] leading-none" style={editorial}>{journey.value.text}</div>
-                <div className="mt-1.5 text-[13px] leading-[18px] text-[#4B453D]">{copy.total}<br />{valueCoverage(journey.value.works, journey.works.length, locale) || copy.disclaimer}</div>
+                <div className="mt-1.5 text-[13px] leading-[18px] text-[#4B453D]">{copy.total}{journey.value.works < journey.works.length && <><br />{valueCoverage(journey.value.works, journey.works.length, locale)}</>}<br />{copy.disclaimer}</div>
               </section>
             )}
 
@@ -81,7 +81,7 @@ export default function JourneyScreen({ state, seenArtworks, onBack, onScan }: {
               {!journey.museums.length && <p className="mt-2 text-[14px] leading-[20px] text-[#C8BFAF]">{copy.noMuseum}</p>}
               {journey.museums.map((museum) => (
                 <WorkGroup key={museum.id} title={museumName(museum, locale)} works={museum.works} locale={locale}
-                  detail={[copy.artworks(museum.works.length), copy.visits(museum.visits), museum.city].filter(Boolean).join(" · ")} />
+                  detail={[copy.artworks(museum.works.length), copy.visits(museum.visits), museum.city, museum.chosen && copy.chosenShort].filter(Boolean).join(" · ")} />
               ))}
               {unplaced.length > 0 && <WorkGroup title={copy.withoutMuseum} works={unplaced} locale={locale} detail={copy.artworks(unplaced.length)} />}
             </section>

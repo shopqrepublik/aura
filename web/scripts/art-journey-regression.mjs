@@ -113,6 +113,13 @@ async function cards(visit, name) {
     const overlaps = drawn.flatMap((a, i) => drawn.slice(i + 1).filter((b) => a.y !== b.y && Math.abs(a.y - b.y) < Math.min(a.size, b.size) * 0.62 && a.left < b.right && b.left < a.right).map((b) => `${a.text} / ${b.text}`));
     assert.deepEqual(overlaps, [], `${visit.locale} ${name} ${format}`);
     result[format] = drawn.map((line) => line.text);
+    assertClean(result[format], `${visit.locale} ${name} ${format}`);
+    if (result[format].join(" ").includes("€")) assert.match(result[format].join(" "), /not an appraisal|pas une expertise|并非专业鉴定/, `${name} ${format}: no disclaimer`);
+    const png = Buffer.from((await image.getAttribute("src")).split(",")[1], "base64");
+    for (let at = 8; at < png.length; at += png.readUInt32BE(at) + 12) {
+      const chunk = png.toString("latin1", at + 4, at + 8);
+      assert.ok(!["tEXt", "iTXt", "zTXt", "eXIf", "tIME"].includes(chunk), `metadata ${chunk} in the image`);
+    }
     if (shots) {
       const source = await image.getAttribute("src");
       writeFileSync(`${shots}/${visit.locale}-card-${name}-${format}.png`, Buffer.from(source.split(",")[1], "base64"));
@@ -120,6 +127,12 @@ async function cards(visit, name) {
   }
   await page.evaluate(() => { window.drawn = []; });
   return result;
+}
+
+/** Only what the card is meant to say: no controls, no identifiers, no metadata. */
+function assertClean(texts, name) {
+  const forbidden = /@|https?:|uncataloged|visit-|\blat\b|\d+\.\d{3,}|Save image|Share card|Surprise|Privacy|Enregistrer|Surprenez|保存图片|换一个|隐私/i;
+  for (const text of texts) assert.ok(!forbidden.test(text), `${name}: "${text}" does not belong on a card`);
 }
 
 const has = (texts, value) => texts.some((text) => text.includes(value));
@@ -249,6 +262,47 @@ try {
   assert.equal(await visit.page.locator("dd").count(), 2, "no zero museums, cities or countries");
   assert.deepEqual(visit.errors, []);
   await visit.context.close();
+
+  // A work without an estimate gets none: not on the recap card, not in the journey.
+  const unvalued = await open({ museums: [] });
+  await unvalued.go();
+  await unvalued.scan(ai("Rembrandt", "The Carcass of an Ox", 0, 0));
+  await unvalued.page.getByRole("button", { name: unvalued.t.progress }).click();
+  await unvalued.page.getByRole("button", { name: unvalued.t.finish }).last().click();
+  await unvalued.page.getByRole("button", { name: unvalued.t.share }).waitFor();
+  await unvalued.shot("recap-unvalued");
+  assert.equal(await unvalued.page.locator("[data-recap-comparison]").count(), 0);
+  await unvalued.page.getByRole("button", { name: unvalued.t.share }).click();
+  for (const texts of Object.values(await cards(unvalued, "unvalued"))) assert.ok(!has(texts, "€"), texts.join("|"));
+  await unvalued.page.keyboard.press("Escape");
+  await unvalued.page.getByRole("button", { name: unvalued.t.journey, exact: true }).click();
+  await unvalued.page.getByRole("heading", { level: 1, name: unvalued.t.none }).waitFor();
+  assert.ok(!(await unvalued.page.locator("body").innerText()).includes("€"));
+  await unvalued.context.close();
+
+  // A museum the visitor names is shown as their statement, then confirmed by position.
+  for (const locale of Object.keys(TEXT)) {
+    const said = { en: /selected by the visitor/, fr: /indiqués? par le visiteur/, "zh-Hans": /参观者自行选择/ }[locale];
+    const chosen = await open({ locale, museums: [LOUVRE] });
+    await chosen.go();
+    await chosen.scan(BABEL);
+    await chosen.page.getByRole("button", { name: /Choose museum|Choisir un musée|选择博物馆/ }).click();
+    await chosen.page.getByRole("button", { name: /Louvre/ }).click();
+    assert.equal((await chosen.stored()).museumRecord.chosen, true);
+    await chosen.screen("recap");
+    await chosen.page.getByText(said).waitFor();
+    await chosen.shot("recap-chosen");
+    await chosen.page.getByRole("button", { name: chosen.t.share }).click();
+    for (const texts of Object.values(await cards(chosen, "chosen"))) assert.ok(texts.some((text) => said.test(text)));
+    await chosen.page.keyboard.press("Escape");
+    await chosen.page.getByRole("button", { name: chosen.t.journey, exact: true }).click();
+    await chosen.page.getByText({ en: "selected by you", fr: "indiqué par vous", "zh-Hans": "由你选择" }[locale]).waitFor();
+    assert.match(await chosen.page.locator("body").innerText(), /not an appraisal|pas une expertise|并非专业鉴定/);
+    await chosen.page.getByRole("button", { name: chosen.t.shareJourney }).click();
+    for (const texts of Object.values(await cards(chosen, "chosen-journey"))) assert.ok(texts.some((text) => said.test(text)));
+    assert.deepEqual(chosen.errors, []);
+    await chosen.context.close();
+  }
 
   // A visit stored by the previous version: repeats merged, no museum claimed.
   const legacy = await open({ museums: [] });

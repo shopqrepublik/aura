@@ -21,6 +21,8 @@ export interface ShareCardData {
   type: ShareCardType;
   locale: Locale;
   kicker?: string;
+  /** Said when the visitor, not the position, named the museum. */
+  source?: string;
   /** "I discovered" / "€104M–200M" / "worth of art" */
   headline: { before?: string; main: string; after?: string };
   images: ShareableImage[];
@@ -79,6 +81,7 @@ export async function renderShareCard(data: ShareCardData, format: ShareFormat):
     y = at - fitted - gap;
   };
   if (credits.length) reserveText(18, `${copy.photoBy} ${credits.join("; ")}`, SANS, "rgba(246,233,212,0.6)", 12 * k);
+  if (data.source) reserveText(23 * Math.max(k, 0.86), data.source, SANS, "rgba(246,233,212,0.6)", 12 * k);
   if (data.hasEstimate) reserveText(27 * Math.max(k, 0.86), data.comparison ? copy.disclaimerMidpoint : copy.disclaimer, fonts.italic, MUTED, 20 * k);
   reserveText(38 * k, "elyio.co", SANS, CREAM, 34 * k);
 

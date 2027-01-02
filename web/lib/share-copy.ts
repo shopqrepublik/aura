@@ -12,6 +12,7 @@ interface ShareCopy {
   shareVisit: string; shareJourney: string; shareDiscovery: string; save: string; share: string; generating: string;
   card: string; formats: readonly [story: string, post: string, square: string]; saved: string; failed: string; photoBy: string;
   openJourney: string; yourMuseums: string; yourWorks: string; favorites: string; total: string; localOnly: string;
+  chosenMuseum: string; chosenMuseums: string; chosenShort: string;
   noMuseum: string; emptyJourney: string; scan: string; newVisit: string; withoutMuseum: string; noRecap: string;
 }
 
@@ -29,6 +30,7 @@ export const SHARE_COPY: Record<Locale, ShareCopy> = {
     card: "Share card", formats: ["Story", "Post", "Square"], saved: "The image was passed to your browser’s downloads.", failed: "The image could not be created. Please try again.", photoBy: "Photo:",
     openJourney: "My Art Journey", yourMuseums: "Your museums", yourWorks: "Your discoveries", favorites: "Favorites", total: "Indicative value of your discoveries",
     localOnly: "Your journey is stored only in this browser. Clearing site data or changing your phone erases it.",
+    chosenMuseum: "Museum selected by the visitor.", chosenMuseums: "Includes museums selected by the visitor.", chosenShort: "selected by you",
     noMuseum: "No museum confirmed yet. Choose your museum in the scanner to add it here.", emptyJourney: "Your first scan starts your art journey.", scan: "Scan an artwork", newVisit: "Start new visit", withoutMuseum: "Museum not recorded", noRecap: "Scan an artwork and your recap will appear here.",
   },
   fr: {
@@ -42,6 +44,7 @@ export const SHARE_COPY: Record<Locale, ShareCopy> = {
     card: "Carte à partager", formats: ["Story", "Post", "Carré"], saved: "L’image a été transmise aux téléchargements du navigateur.", failed: "L’image n’a pas pu être créée. Réessayez.", photoBy: "Photo :",
     openJourney: "Mon parcours artistique", yourMuseums: "Vos musées", yourWorks: "Vos découvertes", favorites: "Favoris", total: "Valeur indicative de vos découvertes",
     localOnly: "Votre parcours est enregistré uniquement dans ce navigateur. Effacer les données du site ou changer de téléphone le supprime.",
+    chosenMuseum: "Musée indiqué par le visiteur.", chosenMuseums: "Comprend des musées indiqués par le visiteur.", chosenShort: "indiqué par vous",
     noMuseum: "Aucun musée confirmé. Choisissez votre musée dans le scanner pour l’ajouter ici.", emptyJourney: "Votre premier scan commence votre parcours.", scan: "Scanner une œuvre", newVisit: "Nouvelle visite", withoutMuseum: "Musée non enregistré", noRecap: "Scannez une œuvre pour voir votre récapitulatif ici.",
   },
   "zh-Hans": {
@@ -55,6 +58,7 @@ export const SHARE_COPY: Record<Locale, ShareCopy> = {
     card: "分享卡片", formats: ["快拍", "帖子", "方形"], saved: "图片已交给浏览器下载。", failed: "图片生成失败，请重试。", photoBy: "图片：",
     openJourney: "我的艺术之旅", yourMuseums: "你的博物馆", yourWorks: "你的发现", favorites: "收藏", total: "已发现作品的参考估值",
     localOnly: "艺术之旅仅保存在此浏览器中。清除网站数据或更换手机后会丢失。",
+    chosenMuseum: "博物馆由参观者自行选择。", chosenMuseums: "包含参观者自行选择的博物馆。", chosenShort: "由你选择",
     noMuseum: "尚未确认博物馆。请在扫描页面选择博物馆，它会显示在这里。", emptyJourney: "第一次扫描将开启你的艺术之旅。", scan: "扫描作品", newVisit: "开始新的参观", withoutMuseum: "未记录博物馆", noRecap: "扫描一件作品后，这里会显示你的参观回顾。",
   },
 };

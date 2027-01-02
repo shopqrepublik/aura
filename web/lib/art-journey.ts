@@ -13,16 +13,18 @@ import type { Artwork, Locale, LocalizedText } from "./types";
 const KEY = "elyio-journey-v1";
 const MAX_CHARS = 700_000;
 
-/** A museum confirmed by position or chosen by the visitor, never a default. */
+/** A museum matched by position or chosen by the visitor, never a default. */
 export interface MuseumRecord {
   id: string;
   name: string;
   city: string | null;
   country: string | null;
+  /** The visitor named it; no position confirmed it. Screens and cards say so. */
+  chosen?: true;
 }
 
-export function museumRecord(museum: Museum | null | undefined): MuseumRecord | null {
-  return museum ? { id: museum.id, name: museum.name, city: museum.city || null, country: museum.country_code || null } : null;
+export function museumRecord(museum: Museum | null | undefined, chosen = false): MuseumRecord | null {
+  return museum ? { id: museum.id, name: museum.name, city: museum.city || null, country: museum.country_code || null, ...(chosen ? { chosen: true as const } : {}) } : null;
 }
 
 export interface JourneyWork {
@@ -151,7 +153,9 @@ export function buildJourney(visits: JourneyVisit[]): Journey {
     const entry = museums.get(museum.id) || { ...museum, visits: 0, works: [], days: new Set<string>() };
     // Finishing and starting again on one day is still one visit to the museum.
     entry.days.add(new Date(startedAt).toDateString());
-    museums.set(museum.id, { ...entry, visits: entry.days.size, works: uniqueWorks([...entry.works, ...works]) });
+    // One visit matched by position is enough to confirm the museum.
+    const chosen = entry.chosen && museum.chosen;
+    museums.set(museum.id, { ...entry, chosen, visits: entry.days.size, works: uniqueWorks([...entry.works, ...works]) });
   }
   const list = [...museums.values()].reverse();
   const works = uniqueWorks(ordered.flatMap((visit) => visit.works));

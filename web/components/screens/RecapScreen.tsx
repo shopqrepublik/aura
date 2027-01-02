@@ -74,6 +74,7 @@ export default function RecapScreen({ state, seenArtworks, onBack, onNewVisit, o
         </header>
 
         <h1 className="mt-2 text-center leading-[1.02] text-balance" style={{ ...editorial, fontSize: locale === "zh-Hans" ? "30px" : "clamp(30px, 9.2vw, 38px)" }}>{visitHeadline(museum, locale)}</h1>
+        {museum?.chosen && <p className="mt-1.5 text-center text-[13px] text-[#C8BFAF]">{copy.chosenMuseum}</p>}
 
         {!seenArtworks.length ? (
           <p className="mt-10 text-center text-[15px] leading-[22px] text-[#C8BFAF]">{copy.noRecap}</p>
